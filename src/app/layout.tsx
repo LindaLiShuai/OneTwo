@@ -4,8 +4,8 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: {
-    default: "孕期手记",
-    template: "%s · 孕期手记",
+    default: "OneTwo手记",
+    template: "%s · OneTwo手记",
   },
   description: "孕期指标、每日菜单、产检事项的记录与回顾工具",
 };

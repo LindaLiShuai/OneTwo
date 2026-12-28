@@ -11,7 +11,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-2 px-4 py-2.5">
           <Link href="/" className="flex items-center gap-1.5 font-semibold text-primary">
             <HeartPulse className="size-5" />
-            <span>孕期手记</span>
+            <span>OneTwo手记</span>
           </Link>
           <SiteNav />
         </div>
