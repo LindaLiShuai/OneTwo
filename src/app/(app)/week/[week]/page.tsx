@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AlertTriangle, ChevronLeft, ChevronRight } from "lucide-react";
+import { WeekSkeleton } from "@/components/skeletons";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { CheckupStatusButtons } from "@/components/checkup-status-buttons";
@@ -78,7 +80,15 @@ function daySnippet(b: DayBundle): string {
   return parts.length > 0 ? parts.join(" · ") : "未记录";
 }
 
-export default async function WeekPage({ params }: { params: Promise<{ week: string }> }) {
+export default function WeekPage({ params }: { params: Promise<{ week: string }> }) {
+  return (
+    <Suspense fallback={<WeekSkeleton />}>
+      <WeekContent params={params} />
+    </Suspense>
+  );
+}
+
+async function WeekContent({ params }: { params: Promise<{ week: string }> }) {
   const { week: weekParam } = await params;
   const week = Number(weekParam);
   if (!/^\d+$/.test(weekParam) || !Number.isInteger(week) || week < 0 || week > MAX_WEEK) {

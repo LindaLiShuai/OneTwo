@@ -1,5 +1,7 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { CalendarDays, ChevronRight, LineChart, ListChecks, NotebookPen } from "lucide-react";
+import { DashboardSkeleton } from "@/components/skeletons";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
@@ -21,7 +23,15 @@ function weekLabel(wStart: number, wEnd: number) {
   return wStart === wEnd ? `孕${wStart}周` : `孕${wStart}–${wEnd}周`;
 }
 
-export default async function DashboardPage() {
+export default function DashboardPage() {
+  return (
+    <Suspense fallback={<DashboardSkeleton />}>
+      <DashboardContent />
+    </Suspense>
+  );
+}
+
+async function DashboardContent() {
   const { user, pregnancy } = await requireSession();
   const today = todayStr();
   const d = await getDashboardData(pregnancy, today);

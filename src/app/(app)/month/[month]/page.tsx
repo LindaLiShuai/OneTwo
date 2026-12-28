@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AlertTriangle, ChevronLeft, ChevronRight } from "lucide-react";
+import { MonthSkeleton } from "@/components/skeletons";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { CheckupStatusButtons } from "@/components/checkup-status-buttons";
@@ -110,7 +112,15 @@ function WeekBriefCard({ w }: { w: WeekBrief }) {
   );
 }
 
-export default async function MonthPage({ params }: { params: Promise<{ month: string }> }) {
+export default function MonthPage({ params }: { params: Promise<{ month: string }> }) {
+  return (
+    <Suspense fallback={<MonthSkeleton />}>
+      <MonthContent params={params} />
+    </Suspense>
+  );
+}
+
+async function MonthContent({ params }: { params: Promise<{ month: string }> }) {
   const { month: monthParam } = await params;
   const month = Number(monthParam);
   if (!/^\d+$/.test(monthParam) || !Number.isInteger(month) || month < 1 || month > MONTHS) {

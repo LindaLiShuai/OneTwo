@@ -65,3 +65,38 @@ body {
   color: var(--foreground);
   font-family: var(--font-sans);
 }
+
+.link-hint {
+  position: absolute;
+  top: 0.2rem;
+  right: 0.2rem;
+  width: 0.375rem;
+  height: 0.375rem;
+  border-radius: 9999px;
+  background: currentColor;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.link-hint.is-pending {
+  visibility: visible;
+  animation-name: link-hint-fade, link-hint-pulse;
+  animation-duration: 200ms, 1s;
+  animation-delay: 100ms, 100ms;
+  animation-timing-function: ease, ease-in-out;
+  animation-iteration-count: 1, infinite;
+  animation-fill-mode: forwards, none;
+}
+
+@keyframes link-hint-fade {
+  to {
+    opacity: 0.6;
+  }
+}
+
+@keyframes link-hint-pulse {
+  50% {
+    opacity: 0.15;
+  }
+}

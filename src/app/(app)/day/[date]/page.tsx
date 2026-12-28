@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import { DaySkeleton } from "@/components/skeletons";
 import { Badge } from "@/components/ui/badge";
 import { CheckupSection } from "@/components/checkup-section";
 import { DayMetricsForm, type DayMetricsStrings } from "@/components/day-metrics-form";
@@ -24,7 +26,15 @@ export async function generateMetadata({
 const navLinkClass =
   "inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-card px-2.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground";
 
-export default async function DayPage({ params }: { params: Promise<{ date: string }> }) {
+export default function DayPage({ params }: { params: Promise<{ date: string }> }) {
+  return (
+    <Suspense fallback={<DaySkeleton />}>
+      <DayContent params={params} />
+    </Suspense>
+  );
+}
+
+async function DayContent({ params }: { params: Promise<{ date: string }> }) {
   const { date } = await params;
   if (!isValidDateStr(date)) notFound();
 

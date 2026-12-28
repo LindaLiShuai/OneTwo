@@ -1,10 +1,9 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { HeartPulse } from "lucide-react";
-import { SiteNav } from "@/components/site-nav";
-import { requireUser } from "@/lib/session";
+import { SiteNav, SiteNavFallback } from "@/components/site-nav";
 
-export default async function AppLayout({ children }: { children: React.ReactNode }) {
-  await requireUser();
+export default function AppLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex min-h-screen flex-col">
       <header className="sticky top-0 z-20 border-b border-border/70 bg-background/85 backdrop-blur">
@@ -13,7 +12,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             <HeartPulse className="size-5" />
             <span>OneTwo手记</span>
           </Link>
-          <SiteNav />
+          <Suspense fallback={<SiteNavFallback />}>
+            <SiteNav />
+          </Suspense>
         </div>
       </header>
       <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-5 pb-16">{children}</main>

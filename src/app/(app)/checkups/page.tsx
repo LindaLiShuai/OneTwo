@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import Link from "next/link";
+import { CheckupsSkeleton } from "@/components/skeletons";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { CheckupStatusButtons } from "@/components/checkup-status-buttons";
@@ -28,7 +30,15 @@ const TRIMESTER_GROUPS: { trimester: Trimester; range: string }[] = [
   { trimester: 3, range: "孕32周起" },
 ];
 
-export default async function CheckupsPage() {
+export default function CheckupsPage() {
+  return (
+    <Suspense fallback={<CheckupsSkeleton />}>
+      <CheckupsContent />
+    </Suspense>
+  );
+}
+
+async function CheckupsContent() {
   const { pregnancy } = await requireSession();
   const [items, checkups] = await Promise.all([
     getAllScheduleWithStatus(pregnancy.id),

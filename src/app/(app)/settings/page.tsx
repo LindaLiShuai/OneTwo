@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { Download, LogOut } from "lucide-react";
 import { logoutAction } from "@/actions/auth";
 import { PasswordForm, ProfileForm } from "@/components/profile-forms";
+import { SettingsSkeleton } from "@/components/skeletons";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { todayStr } from "@/lib/dates";
@@ -9,14 +11,23 @@ import { getActivePregnancy, requireUser } from "@/lib/session";
 
 export const metadata: Metadata = { title: "设置" };
 
-export default async function SettingsPage() {
+export default function SettingsPage() {
+  return (
+    <div className="space-y-4">
+      <h1 className="text-xl font-semibold">设置</h1>
+      <Suspense fallback={<SettingsSkeleton />}>
+        <SettingsContent />
+      </Suspense>
+    </div>
+  );
+}
+
+async function SettingsContent() {
   const user = await requireUser();
   const pregnancy = await getActivePregnancy(user.id);
 
   return (
-    <div className="space-y-4">
-      <h1 className="text-xl font-semibold">设置</h1>
-
+    <>
       <Card>
         <CardHeader>
           <CardTitle>孕期档案</CardTitle>
@@ -69,6 +80,6 @@ export default async function SettingsPage() {
           </a>
         </CardContent>
       </Card>
-    </div>
+    </>
   );
 }
