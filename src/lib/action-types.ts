@@ -1,0 +1,39 @@
+export type ActionResult = { ok: true; message?: string } | { ok: false; error: string };
+
+export interface DayMetricsInput {
+  weightKg: number | null;
+  bpSystolic: number | null;
+  bpDiastolic: number | null;
+  glucoseFasting: number | null;
+  glucosePostprandial: number | null;
+  hcgMiuMl: number | null;
+  progesteroneNgMl: number | null;
+  fetalMovementCount: number | null;
+  fetalMovementMinutes: number | null;
+  mood: number | null;
+  sleepHours: number | null;
+  sleepQuality: number | null;
+  nausea: number | null;
+  fatigue: number | null;
+  edema: number | null;
+}
+
+export interface MealItemInput {
+  foodId: number | null;
+  foodName?: string;
+}
+
+export interface CheckupInput {
+  title: string;
+  results?: string;
+  doctorNotes?: string;
+}
+
+export interface ProfileInput {
+  nickname: string;
+  lmpDate: string;
+  heightCm: number | null;
+  prePregnancyWeightKg: number | null;
+}
+
+export type AuthFormState = { error?: string } | null;

@@ -1,0 +1,176 @@
+import { sql } from "drizzle-orm";
+import {
+  boolean,
+  date,
+  index,
+  integer,
+  pgTable,
+  real,
+  serial,
+  text,
+  timestamp,
+  uniqueIndex,
+} from "drizzle-orm/pg-core";
+
+export const users = pgTable("users", {
+  id: serial("id").primaryKey(),
+  email: text("email").notNull().unique(),
+  passwordHash: text("password_hash").notNull(),
+  displayName: text("display_name"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const pregnancies = pgTable("pregnancies", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  nickname: text("nickname").notNull().default("宝宝"),
+  lmpDate: date("lmp_date", { mode: "string" }).notNull(),
+  heightCm: real("height_cm"),
+  prePregnancyWeightKg: real("pre_pregnancy_weight_kg"),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const dayRecords = pgTable(
+  "day_records",
+  {
+    id: serial("id").primaryKey(),
+    pregnancyId: integer("pregnancy_id")
+      .notNull()
+      .references(() => pregnancies.id, { onDelete: "cascade" }),
+    date: date("date", { mode: "string" }).notNull(),
+    weightKg: real("weight_kg"),
+    bpSystolic: integer("bp_systolic"),
+    bpDiastolic: integer("bp_diastolic"),
+    glucoseFasting: real("glucose_fasting"),
+    glucosePostprandial: real("glucose_postprandial"),
+    hcgMiuMl: real("hcg_miu_ml"),
+    progesteroneNgMl: real("progesterone_ng_ml"),
+    fetalMovementCount: integer("fetal_movement_count"),
+    fetalMovementMinutes: integer("fetal_movement_minutes"),
+    mood: integer("mood"),
+    sleepHours: real("sleep_hours"),
+    sleepQuality: integer("sleep_quality"),
+    nausea: integer("nausea"),
+    fatigue: integer("fatigue"),
+    edema: integer("edema"),
+    notes: text("notes"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("day_records_preg_date_uq").on(t.pregnancyId, t.date)]
+);
+
+export const foods = pgTable("foods", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull().unique(),
+  category: text("category").notNull(),
+  safetyFlag: text("safety_flag").notNull().default("safe"),
+  safetyNote: text("safety_note"),
+  nutrientTags: text("nutrient_tags")
+    .array()
+    .notNull()
+    .default(sql`'{}'::text[]`),
+});
+
+export const meals = pgTable(
+  "meals",
+  {
+    id: serial("id").primaryKey(),
+    dayRecordId: integer("day_record_id")
+      .notNull()
+      .references(() => dayRecords.id, { onDelete: "cascade" }),
+    mealType: text("meal_type").notNull(),
+  },
+  (t) => [uniqueIndex("meals_day_type_uq").on(t.dayRecordId, t.mealType)]
+);
+
+export const mealItems = pgTable(
+  "meal_items",
+  {
+    id: serial("id").primaryKey(),
+    mealId: integer("meal_id")
+      .notNull()
+      .references(() => meals.id, { onDelete: "cascade" }),
+    foodId: integer("food_id").references(() => foods.id, { onDelete: "set null" }),
+    foodName: text("food_name").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("meal_items_meal_idx").on(t.mealId)]
+);
+
+export const checkupSchedule = pgTable("checkup_schedule", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  weekStart: integer("week_start").notNull(),
+  weekEnd: integer("week_end").notNull(),
+  category: text("category").notNull().default("必查"),
+  description: text("description").notNull().default(""),
+  sortOrder: integer("sort_order").notNull().default(0),
+});
+
+export const checkupStatuses = pgTable(
+  "checkup_statuses",
+  {
+    id: serial("id").primaryKey(),
+    pregnancyId: integer("pregnancy_id")
+      .notNull()
+      .references(() => pregnancies.id, { onDelete: "cascade" }),
+    scheduleId: integer("schedule_id")
+      .notNull()
+      .references(() => checkupSchedule.id, { onDelete: "cascade" }),
+    status: text("status").notNull().default("pending"),
+    scheduledDate: date("scheduled_date", { mode: "string" }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("checkup_statuses_preg_schedule_uq").on(t.pregnancyId, t.scheduleId)]
+);
+
+export const checkups = pgTable(
+  "checkups",
+  {
+    id: serial("id").primaryKey(),
+    pregnancyId: integer("pregnancy_id")
+      .notNull()
+      .references(() => pregnancies.id, { onDelete: "cascade" }),
+    date: date("date", { mode: "string" }).notNull(),
+    title: text("title").notNull(),
+    results: text("results"),
+    doctorNotes: text("doctor_notes"),
+    scheduleId: integer("schedule_id").references(() => checkupSchedule.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("checkups_preg_date_idx").on(t.pregnancyId, t.date)]
+);
+
+export const periodSummaries = pgTable(
+  "period_summaries",
+  {
+    id: serial("id").primaryKey(),
+    pregnancyId: integer("pregnancy_id")
+      .notNull()
+      .references(() => pregnancies.id, { onDelete: "cascade" }),
+    periodType: text("period_type").notNull(), // 'week' | 'month'
+    periodNumber: integer("period_number").notNull(),
+    summaryText: text("summary_text").notNull().default(""),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("period_summaries_uq").on(t.pregnancyId, t.periodType, t.periodNumber),
+  ]
+);
+
+export type User = typeof users.$inferSelect;
+export type Pregnancy = typeof pregnancies.$inferSelect;
+export type DayRecord = typeof dayRecords.$inferSelect;
+export type Food = typeof foods.$inferSelect;
+export type Meal = typeof meals.$inferSelect;
+export type MealItem = typeof mealItems.$inferSelect;
+export type CheckupScheduleItem = typeof checkupSchedule.$inferSelect;
+export type CheckupStatus = typeof checkupStatuses.$inferSelect;
+export type Checkup = typeof checkups.$inferSelect;
+export type PeriodSummary = typeof periodSummaries.$inferSelect;

@@ -1,0 +1,784 @@
+import { and, asc, desc, eq, gte, inArray, isNotNull, lt, lte } from "drizzle-orm";
+import { getDb } from "@/db";
+import * as t from "@/db/schema";
+import type { Checkup, CheckupScheduleItem, DayRecord, Food, Pregnancy } from "@/db/schema";
+import { eachDay } from "./dates";
+import {
+  MAX_WEEK,
+  calcEdd,
+  gestAgeAt,
+  monthRange,
+  monthOfWeek,
+  trimesterOfMonth,
+  weekOfDate,
+  weekRange,
+  weeksOfMonth,
+  type GestAge,
+  type Trimester,
+} from "./gestation";
+import { BP_WARN_DIASTOLIC, BP_WARN_SYSTOLIC, NUTRIENTS } from "./constants";
+import { bmiOf, categoryOfBmi, weightGainBand, type WeightCategory } from "./weight";
+import { round1 } from "./utils";
+
+export interface MealItemView {
+  id: number;
+  foodId: number | null;
+  foodName: string;
+  safetyFlag: string;
+  safetyNote: string | null;
+  nutrientTags: string[];
+  category: string | null;
+}
+
+export interface MealView {
+  id: number;
+  mealType: string;
+  items: MealItemView[];
+}
+
+export interface DayBundle {
+  date: string;
+  record: DayRecord | null;
+  meals: MealView[];
+}
+
+export interface PeriodStats {
+  recordedDays: number;
+  weight: {
+    first: number | null;
+    last: number | null;
+    change: number | null;
+    count: number;
+    lastDate: string | null;
+  };
+  bp: {
+    avgSys: number | null;
+    avgDia: number | null;
+    maxSys: number | null;
+    maxDia: number | null;
+    count: number;
+    highCount: number;
+  };
+  glucose: { avgFasting: number | null; avgPost: number | null; fastCount: number; postCount: number };
+  fetal: { totalCount: number; daysCounted: number; avgPerDay: number | null; totalMinutes: number };
+  sleep: { avgHours: number | null; count: number; avgQuality: number | null };
+  mood: { avg: number | null; count: number };
+  symptoms: {
+    nauseaDays: number;
+    nauseaMax: number;
+    fatigueDays: number;
+    fatigueMax: number;
+    edemaDays: number;
+    edemaMax: number;
+  };
+  foods: {
+    distinct: string[];
+    safetyIssues: { name: string; flag: string; note: string | null }[];
+    mealDays: number;
+  };
+  nutrientDays: Record<string, number>;
+  notesDays: number;
+}
+
+export interface ScheduleWithStatus extends CheckupScheduleItem {
+  status: string;
+  scheduledDate: string | null;
+}
+
+export interface WeekData {
+  week: number;
+  range: { start: string; end: string };
+  month: number;
+  bundles: DayBundle[];
+  stats: PeriodStats;
+  prevWeight: { weightKg: number; date: string } | null;
+  schedule: ScheduleWithStatus[];
+  checkups: Checkup[];
+  summary: string;
+}
+
+export interface WeekBrief {
+  week: number;
+  range: { start: string; end: string };
+  stats: PeriodStats;
+  summaryText: string;
+}
+
+export interface WeightEval {
+  bmi: number;
+  category: WeightCategory;
+  weightKg: number;
+  date: string;
+  week: number;
+  gain: number;
+  band: { low: number; high: number };
+  status: "low" | "ok" | "high";
+}
+
+export interface MonthData {
+  month: number;
+  range: { start: string; end: string; weekStart: number; weekEnd: number };
+  stats: PeriodStats;
+  weeks: WeekBrief[];
+  schedule: ScheduleWithStatus[];
+  nextSchedule: ScheduleWithStatus[];
+  checkups: Checkup[];
+  summary: string;
+  weightEval: WeightEval | null;
+  hasWeightProfile: boolean;
+}
+
+export interface DashboardData {
+  today: string;
+  age: GestAge;
+  edd: string;
+  daysLeft: number;
+  week: number;
+  month: number;
+  trimester: Trimester;
+  weekData: WeekData | null;
+  monthData: MonthData | null;
+  upcoming: ScheduleWithStatus[];
+  todayRecorded: boolean;
+}
+
+export interface TrendsData {
+  weightPoints: { date: string; weight: number; low: number | null; high: number | null }[];
+  bpPoints: { date: string; sys: number; dia: number }[];
+  glucosePoints: { date: string; fasting: number | null; post: number | null }[];
+  fetalPoints: { date: string; count: number }[];
+  hcgPoints: { date: string; value: number }[];
+  progesteronePoints: { date: string; value: number }[];
+  profile: { bmi: number; categoryLabel: string; preWeightKg: number } | null;
+}
+
+/* ---------------------------- 基础查询 ---------------------------- */
+
+export async function getFoods(): Promise<Food[]> {
+  return getDb().select().from(t.foods).orderBy(asc(t.foods.id));
+}
+
+async function fetchMealsForRecords(recordIds: number[]): Promise<Map<number, MealView[]>> {
+  const map = new Map<number, MealView[]>();
+  if (recordIds.length === 0) return map;
+  const db = getDb();
+  const mealRows = await db.select().from(t.meals).where(inArray(t.meals.dayRecordId, recordIds));
+  if (mealRows.length === 0) return map;
+
+  const itemRows = await db
+    .select({
+      id: t.mealItems.id,
+      mealId: t.mealItems.mealId,
+      foodId: t.mealItems.foodId,
+      foodName: t.mealItems.foodName,
+      safetyFlag: t.foods.safetyFlag,
+      safetyNote: t.foods.safetyNote,
+      nutrientTags: t.foods.nutrientTags,
+      category: t.foods.category,
+    })
+    .from(t.mealItems)
+    .leftJoin(t.foods, eq(t.mealItems.foodId, t.foods.id))
+    .where(inArray(t.mealItems.mealId, mealRows.map((m) => m.id)))
+    .orderBy(asc(t.mealItems.id));
+
+  const itemsByMeal = new Map<number, MealItemView[]>();
+  for (const r of itemRows) {
+    const list = itemsByMeal.get(r.mealId) ?? [];
+    list.push({
+      id: r.id,
+      foodId: r.foodId,
+      foodName: r.foodName,
+      safetyFlag: r.safetyFlag ?? "safe",
+      safetyNote: r.safetyNote ?? null,
+      nutrientTags: r.nutrientTags ?? [],
+      category: r.category ?? null,
+    });
+    itemsByMeal.set(r.mealId, list);
+  }
+
+  const order = ["breakfast", "lunch", "dinner", "snack"];
+  for (const m of mealRows) {
+    const list = map.get(m.dayRecordId) ?? [];
+    list.push({ id: m.id, mealType: m.mealType, items: itemsByMeal.get(m.id) ?? [] });
+    map.set(m.dayRecordId, list);
+  }
+  for (const [k, v] of map) {
+    map.set(k, v.sort((a, b) => order.indexOf(a.mealType) - order.indexOf(b.mealType)));
+  }
+  return map;
+}
+
+export async function getDayData(pregnancyId: number, date: string) {
+  const db = getDb();
+  const [record] = await db
+    .select()
+    .from(t.dayRecords)
+    .where(and(eq(t.dayRecords.pregnancyId, pregnancyId), eq(t.dayRecords.date, date)))
+    .limit(1);
+  const checkups = await db
+    .select()
+    .from(t.checkups)
+    .where(and(eq(t.checkups.pregnancyId, pregnancyId), eq(t.checkups.date, date)))
+    .orderBy(asc(t.checkups.id));
+  let meals: MealView[] = [];
+  if (record) {
+    const map = await fetchMealsForRecords([record.id]);
+    meals = map.get(record.id) ?? [];
+  }
+  return { record: record ?? null, meals, checkups };
+}
+
+export async function fetchDayBundles(
+  pregnancyId: number,
+  start: string,
+  end: string
+): Promise<DayBundle[]> {
+  const db = getDb();
+  const records = await db
+    .select()
+    .from(t.dayRecords)
+    .where(
+      and(
+        eq(t.dayRecords.pregnancyId, pregnancyId),
+        gte(t.dayRecords.date, start),
+        lte(t.dayRecords.date, end)
+      )
+    )
+    .orderBy(asc(t.dayRecords.date));
+  const mealsMap = await fetchMealsForRecords(records.map((r) => r.id));
+  const byDate = new Map(records.map((r) => [r.date, r]));
+  return eachDay(start, end).map((date) => {
+    const record = byDate.get(date) ?? null;
+    return { date, record, meals: record ? (mealsMap.get(record.id) ?? []) : [] };
+  });
+}
+
+async function lastWeightBefore(pregnancyId: number, before: string) {
+  const rows = await getDb()
+    .select({ weightKg: t.dayRecords.weightKg, date: t.dayRecords.date })
+    .from(t.dayRecords)
+    .where(
+      and(
+        eq(t.dayRecords.pregnancyId, pregnancyId),
+        lt(t.dayRecords.date, before),
+        isNotNull(t.dayRecords.weightKg)
+      )
+    )
+    .orderBy(desc(t.dayRecords.date))
+    .limit(1);
+  const r = rows[0];
+  return r && r.weightKg != null ? { weightKg: r.weightKg, date: r.date } : null;
+}
+
+async function lastWeightUpTo(pregnancyId: number, upTo: string) {
+  const rows = await getDb()
+    .select({ weightKg: t.dayRecords.weightKg, date: t.dayRecords.date })
+    .from(t.dayRecords)
+    .where(
+      and(
+        eq(t.dayRecords.pregnancyId, pregnancyId),
+        lte(t.dayRecords.date, upTo),
+        isNotNull(t.dayRecords.weightKg)
+      )
+    )
+    .orderBy(desc(t.dayRecords.date))
+    .limit(1);
+  const r = rows[0];
+  return r && r.weightKg != null ? { weightKg: r.weightKg, date: r.date } : null;
+}
+
+export async function getStatusMap(pregnancyId: number): Promise<Map<number, t.CheckupStatus>> {
+  const rows = await getDb()
+    .select()
+    .from(t.checkupStatuses)
+    .where(eq(t.checkupStatuses.pregnancyId, pregnancyId));
+  return new Map(rows.map((r) => [r.scheduleId, r]));
+}
+
+export async function getScheduleForWeeks(wStart: number, wEnd: number) {
+  return getDb()
+    .select()
+    .from(t.checkupSchedule)
+    .where(
+      and(lte(t.checkupSchedule.weekStart, wEnd), gte(t.checkupSchedule.weekEnd, wStart))
+    )
+    .orderBy(asc(t.checkupSchedule.sortOrder));
+}
+
+function withStatus(
+  items: CheckupScheduleItem[],
+  statuses: Map<number, t.CheckupStatus>
+): ScheduleWithStatus[] {
+  return items.map((s) => {
+    const st = statuses.get(s.id);
+    return { ...s, status: st?.status ?? "pending", scheduledDate: st?.scheduledDate ?? null };
+  });
+}
+
+export async function getAllScheduleWithStatus(pregnancyId: number): Promise<ScheduleWithStatus[]> {
+  const db = getDb();
+  const [all, statuses] = await Promise.all([
+    db.select().from(t.checkupSchedule).orderBy(asc(t.checkupSchedule.sortOrder)),
+    getStatusMap(pregnancyId),
+  ]);
+  return withStatus(all, statuses);
+}
+
+export async function getAllCheckups(pregnancyId: number): Promise<Checkup[]> {
+  return getDb()
+    .select()
+    .from(t.checkups)
+    .where(eq(t.checkups.pregnancyId, pregnancyId))
+    .orderBy(desc(t.checkups.date), desc(t.checkups.id));
+}
+
+async function getCheckupsInRange(pregnancyId: number, start: string, end: string) {
+  return getDb()
+    .select()
+    .from(t.checkups)
+    .where(
+      and(
+        eq(t.checkups.pregnancyId, pregnancyId),
+        gte(t.checkups.date, start),
+        lte(t.checkups.date, end)
+      )
+    )
+    .orderBy(asc(t.checkups.date), asc(t.checkups.id));
+}
+
+async function getSummaryText(pregnancyId: number, type: "week" | "month", num: number) {
+  const [row] = await getDb()
+    .select()
+    .from(t.periodSummaries)
+    .where(
+      and(
+        eq(t.periodSummaries.pregnancyId, pregnancyId),
+        eq(t.periodSummaries.periodType, type),
+        eq(t.periodSummaries.periodNumber, num)
+      )
+    )
+    .limit(1);
+  return row?.summaryText ?? "";
+}
+
+/* ---------------------------- 统计计算 ---------------------------- */
+
+function avg(nums: number[]): number | null {
+  if (nums.length === 0) return null;
+  return nums.reduce((a, b) => a + b, 0) / nums.length;
+}
+
+export function computeStats(bundles: DayBundle[]): PeriodStats {
+  const recs = bundles.map((b) => b.record).filter((r): r is DayRecord => r !== null);
+
+  const weightEntries = recs.filter((r) => r.weightKg != null);
+  const wFirst = weightEntries.length ? weightEntries[0].weightKg! : null;
+  const wLast = weightEntries.length ? weightEntries[weightEntries.length - 1].weightKg! : null;
+  const wLastDate = weightEntries.length ? weightEntries[weightEntries.length - 1].date : null;
+
+  const bpEntries = recs.filter((r) => r.bpSystolic != null && r.bpDiastolic != null);
+  const sysList = bpEntries.map((r) => r.bpSystolic!);
+  const diaList = bpEntries.map((r) => r.bpDiastolic!);
+  const bpAvgSys = avg(sysList);
+  const bpAvgDia = avg(diaList);
+
+  const fastList = recs.filter((r) => r.glucoseFasting != null).map((r) => r.glucoseFasting!);
+  const postList = recs
+    .filter((r) => r.glucosePostprandial != null)
+    .map((r) => r.glucosePostprandial!);
+
+  const fetalRecs = recs.filter((r) => r.fetalMovementCount != null);
+  const fetalTotal = fetalRecs.reduce((a, r) => a + (r.fetalMovementCount ?? 0), 0);
+  const fetalMinutes = recs.reduce((a, r) => a + (r.fetalMovementMinutes ?? 0), 0);
+
+  const sleepList = recs.filter((r) => r.sleepHours != null).map((r) => r.sleepHours!);
+  const qualityList = recs.filter((r) => r.sleepQuality != null).map((r) => r.sleepQuality!);
+  const moodList = recs.filter((r) => r.mood != null).map((r) => r.mood!);
+
+  const nauseaRecs = recs.filter((r) => (r.nausea ?? 0) > 0);
+  const fatigueRecs = recs.filter((r) => (r.fatigue ?? 0) > 0);
+  const edemaRecs = recs.filter((r) => (r.edema ?? 0) > 0);
+
+  // 菜单与营养
+  const foodMap = new Map<string, { flag: string; note: string | null }>();
+  const nutrientDays: Record<string, number> = Object.fromEntries(NUTRIENTS.map((n) => [n.key, 0]));
+  let mealDays = 0;
+  for (const b of bundles) {
+    const dayItems = b.meals.flatMap((m) => m.items);
+    if (dayItems.length === 0) continue;
+    mealDays++;
+    const dayTags = new Set<string>();
+    for (const it of dayItems) {
+      if (!foodMap.has(it.foodName)) {
+        foodMap.set(it.foodName, { flag: it.safetyFlag, note: it.safetyNote });
+      }
+      for (const tag of it.nutrientTags) dayTags.add(tag);
+    }
+    for (const tag of dayTags) {
+      if (tag in nutrientDays) nutrientDays[tag]++;
+    }
+  }
+  const safetyIssues: PeriodStats["foods"]["safetyIssues"] = [];
+  for (const [name, info] of foodMap) {
+    if (info.flag === "caution" || info.flag === "avoid") {
+      safetyIssues.push({ name, flag: info.flag, note: info.note });
+    }
+  }
+
+  return {
+    recordedDays: recs.length,
+    weight: {
+      first: wFirst,
+      last: wLast,
+      change: wFirst != null && wLast != null ? round1(wLast - wFirst) : null,
+      count: weightEntries.length,
+      lastDate: wLastDate,
+    },
+    bp: {
+      avgSys: bpAvgSys != null ? round1(bpAvgSys) : null,
+      avgDia: bpAvgDia != null ? round1(bpAvgDia) : null,
+      maxSys: sysList.length ? Math.max(...sysList) : null,
+      maxDia: diaList.length ? Math.max(...diaList) : null,
+      count: bpEntries.length,
+      highCount: bpEntries.filter(
+        (r) => r.bpSystolic! >= BP_WARN_SYSTOLIC || r.bpDiastolic! >= BP_WARN_DIASTOLIC
+      ).length,
+    },
+    glucose: {
+      avgFasting: fastList.length ? round1(avg(fastList)!) : null,
+      avgPost: postList.length ? round1(avg(postList)!) : null,
+      fastCount: fastList.length,
+      postCount: postList.length,
+    },
+    fetal: {
+      totalCount: fetalTotal,
+      daysCounted: fetalRecs.length,
+      avgPerDay: fetalRecs.length ? round1(fetalTotal / fetalRecs.length) : null,
+      totalMinutes: fetalMinutes,
+    },
+    sleep: {
+      avgHours: sleepList.length ? round1(avg(sleepList)!) : null,
+      count: sleepList.length,
+      avgQuality: qualityList.length ? round1(avg(qualityList)!) : null,
+    },
+    mood: { avg: moodList.length ? round1(avg(moodList)!) : null, count: moodList.length },
+    symptoms: {
+      nauseaDays: nauseaRecs.length,
+      nauseaMax: nauseaRecs.length ? Math.max(...nauseaRecs.map((r) => r.nausea!)) : 0,
+      fatigueDays: fatigueRecs.length,
+      fatigueMax: fatigueRecs.length ? Math.max(...fatigueRecs.map((r) => r.fatigue!)) : 0,
+      edemaDays: edemaRecs.length,
+      edemaMax: edemaRecs.length ? Math.max(...edemaRecs.map((r) => r.edema!)) : 0,
+    },
+    foods: {
+      distinct: [...foodMap.keys()].sort((a, b) => a.localeCompare(b, "zh-CN")),
+      safetyIssues,
+      mealDays,
+    },
+    nutrientDays,
+    notesDays: recs.filter((r) => (r.notes ?? "").trim() !== "").length,
+  };
+}
+
+/* ---------------------------- 周 / 月 / 首页 / 趋势 ---------------------------- */
+
+async function computeWeightEvalUpTo(
+  pregnancy: Pregnancy,
+  upTo: string
+): Promise<WeightEval | null> {
+  if (!pregnancy.heightCm || !pregnancy.prePregnancyWeightKg) return null;
+  const last = await lastWeightUpTo(pregnancy.id, upTo);
+  if (!last) return null;
+  const bmi = bmiOf(pregnancy.prePregnancyWeightKg, pregnancy.heightCm);
+  if (bmi == null) return null;
+  const category = categoryOfBmi(bmi);
+  const week = Math.min(40, Math.max(0, weekOfDate(pregnancy.lmpDate, last.date)));
+  const band = weightGainBand(category, week);
+  const gain = round1(last.weightKg - pregnancy.prePregnancyWeightKg);
+  const status: WeightEval["status"] = gain < band.low ? "low" : gain > band.high ? "high" : "ok";
+  return { bmi, category, weightKg: last.weightKg, date: last.date, week, gain, band, status };
+}
+
+export async function getWeekData(pregnancy: Pregnancy, week: number): Promise<WeekData> {
+  const lmp = pregnancy.lmpDate;
+  const range = weekRange(lmp, week);
+  const bundles = await fetchDayBundles(pregnancy.id, range.start, range.end);
+  const stats = computeStats(bundles);
+  const [prevWeight, scheduleRaw, statuses, checkups, summary] = await Promise.all([
+    lastWeightBefore(pregnancy.id, range.start),
+    getScheduleForWeeks(week, week),
+    getStatusMap(pregnancy.id),
+    getCheckupsInRange(pregnancy.id, range.start, range.end),
+    getSummaryText(pregnancy.id, "week", week),
+  ]);
+  return {
+    week,
+    range,
+    month: monthOfWeek(week),
+    bundles,
+    stats,
+    prevWeight,
+    schedule: withStatus(scheduleRaw, statuses),
+    checkups,
+    summary,
+  };
+}
+
+export async function getMonthData(pregnancy: Pregnancy, month: number): Promise<MonthData> {
+  const lmp = pregnancy.lmpDate;
+  const mr = monthRange(lmp, month);
+  const bundles = await fetchDayBundles(pregnancy.id, mr.start, mr.end);
+  const stats = computeStats(bundles);
+  const weekNums = weeksOfMonth(month);
+
+  const [scheduleRaw, nextScheduleRaw, statuses, checkups, summaryRows, monthSummary, weightEval] =
+    await Promise.all([
+      getScheduleForWeeks(mr.weekStart, mr.weekEnd),
+      month < 10 ? getScheduleForWeeks((month) * 4, month * 4 + 3) : Promise.resolve([]),
+      getStatusMap(pregnancy.id),
+      getCheckupsInRange(pregnancy.id, mr.start, mr.end),
+      getDb()
+        .select()
+        .from(t.periodSummaries)
+        .where(
+          and(
+            eq(t.periodSummaries.pregnancyId, pregnancy.id),
+            eq(t.periodSummaries.periodType, "week"),
+            inArray(t.periodSummaries.periodNumber, weekNums)
+          )
+        ),
+      getSummaryText(pregnancy.id, "month", month),
+      computeWeightEvalUpTo(pregnancy, mr.end),
+    ]);
+
+  const weekSummaryMap = new Map(summaryRows.map((r) => [r.periodNumber, r.summaryText]));
+  const weeks: WeekBrief[] = weekNums.map((w) => {
+    const wr = weekRange(lmp, w);
+    const wb = bundles.filter((b) => b.date >= wr.start && b.date <= wr.end);
+    return { week: w, range: wr, stats: computeStats(wb), summaryText: weekSummaryMap.get(w) ?? "" };
+  });
+
+  return {
+    month,
+    range: mr,
+    stats,
+    weeks,
+    schedule: withStatus(scheduleRaw, statuses),
+    nextSchedule: withStatus(nextScheduleRaw, statuses).filter(
+      (s) => s.status !== "done" && s.status !== "skipped"
+    ),
+    checkups,
+    summary: monthSummary,
+    weightEval,
+    hasWeightProfile: !!(pregnancy.heightCm && pregnancy.prePregnancyWeightKg),
+  };
+}
+
+export async function getDashboardData(pregnancy: Pregnancy, today: string): Promise<DashboardData> {
+  const lmp = pregnancy.lmpDate;
+  const age = gestAgeAt(lmp, today);
+  const edd = calcEdd(lmp);
+  const daysLeft = -age.days + 280;
+  const week = Math.min(MAX_WEEK, Math.max(0, age.week));
+  const month = monthOfWeek(week);
+  const trimester = trimesterOfMonth(month);
+
+  if (age.days < 0) {
+    return {
+      today,
+      age,
+      edd,
+      daysLeft,
+      week,
+      month,
+      trimester,
+      weekData: null,
+      monthData: null,
+      upcoming: [],
+      todayRecorded: false,
+    };
+  }
+
+  const [weekData, monthData, upcomingRaw, statuses] = await Promise.all([
+    getWeekData(pregnancy, week),
+    getMonthData(pregnancy, month),
+    getScheduleForWeeks(week, MAX_WEEK),
+    getStatusMap(pregnancy.id),
+  ]);
+
+  const upcoming = withStatus(upcomingRaw, statuses)
+    .filter((s) => s.status !== "done" && s.status !== "skipped")
+    .slice(0, 3);
+  const todayRecorded = weekData.bundles.some(
+    (b) => b.date === today && (b.record !== null || b.meals.length > 0)
+  );
+
+  return {
+    today,
+    age,
+    edd,
+    daysLeft,
+    week,
+    month,
+    trimester,
+    weekData,
+    monthData,
+    upcoming,
+    todayRecorded,
+  };
+}
+
+export async function getTrendsData(pregnancy: Pregnancy): Promise<TrendsData> {
+  const db = getDb();
+  const rows = await db
+    .select()
+    .from(t.dayRecords)
+    .where(eq(t.dayRecords.pregnancyId, pregnancy.id))
+    .orderBy(asc(t.dayRecords.date));
+
+  let profile: TrendsData["profile"] = null;
+  let cat: WeightCategory | null = null;
+  if (pregnancy.heightCm && pregnancy.prePregnancyWeightKg) {
+    const bmi = bmiOf(pregnancy.prePregnancyWeightKg, pregnancy.heightCm);
+    if (bmi != null) {
+      cat = categoryOfBmi(bmi);
+      profile = {
+        bmi,
+        categoryLabel: cat.label,
+        preWeightKg: pregnancy.prePregnancyWeightKg,
+      };
+    }
+  }
+
+  const weightPoints: TrendsData["weightPoints"] = [];
+  const bpPoints: TrendsData["bpPoints"] = [];
+  const glucosePoints: TrendsData["glucosePoints"] = [];
+  const fetalPoints: TrendsData["fetalPoints"] = [];
+  const hcgPoints: TrendsData["hcgPoints"] = [];
+  const progesteronePoints: TrendsData["progesteronePoints"] = [];
+
+  for (const r of rows) {
+    if (r.weightKg != null) {
+      let low: number | null = null;
+      let high: number | null = null;
+      if (cat && pregnancy.prePregnancyWeightKg) {
+        const w = Math.min(40, Math.max(0, weekOfDate(pregnancy.lmpDate, r.date)));
+        const band = weightGainBand(cat, w);
+        low = round1(pregnancy.prePregnancyWeightKg + band.low);
+        high = round1(pregnancy.prePregnancyWeightKg + band.high);
+      }
+      weightPoints.push({ date: r.date, weight: r.weightKg, low, high });
+    }
+    if (r.bpSystolic != null && r.bpDiastolic != null) {
+      bpPoints.push({ date: r.date, sys: r.bpSystolic, dia: r.bpDiastolic });
+    }
+    if (r.glucoseFasting != null || r.glucosePostprandial != null) {
+      glucosePoints.push({
+        date: r.date,
+        fasting: r.glucoseFasting ?? null,
+        post: r.glucosePostprandial ?? null,
+      });
+    }
+    if (r.fetalMovementCount != null) {
+      fetalPoints.push({ date: r.date, count: r.fetalMovementCount });
+    }
+    if (r.hcgMiuMl != null) {
+      hcgPoints.push({ date: r.date, value: r.hcgMiuMl });
+    }
+    if (r.progesteroneNgMl != null) {
+      progesteronePoints.push({ date: r.date, value: r.progesteroneNgMl });
+    }
+  }
+
+  return { weightPoints, bpPoints, glucosePoints, fetalPoints, hcgPoints, progesteronePoints, profile };
+}
+
+/* ---------------------------- 导出 ---------------------------- */
+
+export async function buildExport(pregnancy: Pregnancy, email: string) {
+  const db = getDb();
+  const records = await db
+    .select()
+    .from(t.dayRecords)
+    .where(eq(t.dayRecords.pregnancyId, pregnancy.id))
+    .orderBy(asc(t.dayRecords.date));
+  const mealsMap = await fetchMealsForRecords(records.map((r) => r.id));
+  const [checkups, statusRows, summaries] = await Promise.all([
+    db
+      .select()
+      .from(t.checkups)
+      .where(eq(t.checkups.pregnancyId, pregnancy.id))
+      .orderBy(asc(t.checkups.date)),
+    db
+      .select({
+        scheduleId: t.checkupStatuses.scheduleId,
+        name: t.checkupSchedule.name,
+        weekStart: t.checkupSchedule.weekStart,
+        weekEnd: t.checkupSchedule.weekEnd,
+        status: t.checkupStatuses.status,
+        scheduledDate: t.checkupStatuses.scheduledDate,
+      })
+      .from(t.checkupStatuses)
+      .innerJoin(t.checkupSchedule, eq(t.checkupStatuses.scheduleId, t.checkupSchedule.id))
+      .where(eq(t.checkupStatuses.pregnancyId, pregnancy.id)),
+    db
+      .select()
+      .from(t.periodSummaries)
+      .where(eq(t.periodSummaries.pregnancyId, pregnancy.id))
+      .orderBy(asc(t.periodSummaries.periodType), asc(t.periodSummaries.periodNumber)),
+  ]);
+
+  return {
+    exportedAt: new Date().toISOString(),
+    account: { email },
+    pregnancy: {
+      nickname: pregnancy.nickname,
+      lmpDate: pregnancy.lmpDate,
+      edd: calcEdd(pregnancy.lmpDate),
+      heightCm: pregnancy.heightCm,
+      prePregnancyWeightKg: pregnancy.prePregnancyWeightKg,
+    },
+    days: records.map((r) => ({
+      date: r.date,
+      weightKg: r.weightKg,
+      bpSystolic: r.bpSystolic,
+      bpDiastolic: r.bpDiastolic,
+      glucoseFasting: r.glucoseFasting,
+      glucosePostprandial: r.glucosePostprandial,
+      hcgMiuMl: r.hcgMiuMl,
+      progesteroneNgMl: r.progesteroneNgMl,
+      fetalMovementCount: r.fetalMovementCount,
+      fetalMovementMinutes: r.fetalMovementMinutes,
+      mood: r.mood,
+      sleepHours: r.sleepHours,
+      sleepQuality: r.sleepQuality,
+      nausea: r.nausea,
+      fatigue: r.fatigue,
+      edema: r.edema,
+      notes: r.notes,
+      meals: Object.fromEntries(
+        (mealsMap.get(r.id) ?? []).map((m) => [
+          m.mealType,
+          m.items.map((i) => ({
+            name: i.foodName,
+            safetyFlag: i.safetyFlag,
+            nutrientTags: i.nutrientTags,
+          })),
+        ])
+      ),
+    })),
+    checkups: checkups.map((c) => ({
+      date: c.date,
+      title: c.title,
+      results: c.results,
+      doctorNotes: c.doctorNotes,
+    })),
+    checkupStatuses: statusRows,
+    summaries: summaries.map((s) => ({
+      periodType: s.periodType,
+      periodNumber: s.periodNumber,
+      summaryText: s.summaryText,
+      updatedAt: s.updatedAt,
+    })),
+  };
+}
