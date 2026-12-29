@@ -4,19 +4,20 @@ import { HeartPulse } from "lucide-react";
 import { SiteNav, SiteNavFallback } from "@/components/site-nav";
 import { ViewSwitcher } from "@/components/view-switcher";
 import { getFamilyMembers, requireView } from "@/lib/session";
+import { relationToViewer } from "@/lib/kinship";
 
 async function ViewSwitcherLoader() {
   const ctx = await requireView();
   const members = await getFamilyMembers();
   if (members.length <= 1) return null;
+  const owner = members.find((m) => m.role === "owner");
   return (
     <ViewSwitcher
       currentId={ctx.target.id}
       members={members.map((m) => ({
         id: m.id,
         name: m.name,
-        relation: m.relation,
-        isSelf: m.id === ctx.member.id,
+        kinLabel: relationToViewer(ctx.member, m, owner?.gender),
       }))}
     />
   );

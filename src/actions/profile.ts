@@ -4,7 +4,8 @@ import { revalidatePath } from "next/cache";
 import { and, eq, ne } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import { getDb } from "@/db";
-import { pregnancies, users } from "@/db/schema";
+import { familyMembers, pregnancies, users } from "@/db/schema";
+import { AVATAR_INVALID_ERROR, applyMemberAvatar, parseAvatarDataUrl } from "@/lib/avatar";
 import { getMemberPregnancy, requireUser, requireViewer } from "@/lib/session";
 import { isValidDateStr, todayStr } from "@/lib/dates";
 import {
@@ -14,7 +15,8 @@ import {
   maskIdentifier,
   normalizeIdentifier,
 } from "@/lib/identifier";
-import type { ActionResult, ProfileInput } from "@/lib/action-types";
+import { parseBirthDateInput, parseGenderInput } from "@/lib/profile";
+import type { ActionResult, ProfileInput, SelfProfileInput } from "@/lib/action-types";
 
 /** 编辑自己（登录账号本人）的孕期档案 */
 export async function updateProfile(input: ProfileInput): Promise<ActionResult> {
@@ -51,6 +53,30 @@ export async function updateProfile(input: ProfileInput): Promise<ActionResult> 
     .where(eq(pregnancies.id, pregnancy.id));
   revalidatePath("/", "layout");
   return { ok: true, message: "档案已保存" };
+}
+
+/** 编辑登录者本人的姓名、性别、出生日期与头像（展示在家族树中） */
+export async function updateOwnProfile(input: SelfProfileInput): Promise<ActionResult> {
+  const viewer = await requireViewer();
+  const name = (input.name ?? "").trim();
+  if (!name) return { ok: false, error: "请填写姓名或称呼" };
+  if (name.length > 20) return { ok: false, error: "姓名过长（最多 20 字）" };
+  const genderResult = parseGenderInput(input.gender);
+  if (!genderResult.ok) return { ok: false, error: genderResult.error };
+  const birthResult = parseBirthDateInput(input.birthDate, todayStr());
+  if (!birthResult.ok) return { ok: false, error: birthResult.error };
+  if (typeof input.avatar === "string" && !parseAvatarDataUrl(input.avatar)) {
+    return { ok: false, error: AVATAR_INVALID_ERROR };
+  }
+  const db = getDb();
+  await db
+    .update(familyMembers)
+    .set({ name, gender: genderResult.value, birthDate: birthResult.value })
+    .where(eq(familyMembers.id, viewer.member.id));
+  await db.update(users).set({ displayName: name }).where(eq(users.id, viewer.user.id));
+  await applyMemberAvatar(viewer.member.id, input.avatar);
+  revalidatePath("/", "layout");
+  return { ok: true, message: "个人资料已保存" };
 }
 
 export async function changePassword(current: string, next: string): Promise<ActionResult> {

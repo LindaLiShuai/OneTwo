@@ -2,9 +2,15 @@
 
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
-import { changePassword, updateLoginIdentifier, updateProfile } from "@/actions/profile";
+import {
+  changePassword,
+  updateLoginIdentifier,
+  updateOwnProfile,
+  updateProfile,
+} from "@/actions/profile";
+import { AvatarPicker } from "@/components/avatar-picker";
 import { Button } from "@/components/ui/button";
-import { Input, Label } from "@/components/ui/field";
+import { Input, Label, Select } from "@/components/ui/field";
 import { calcEdd } from "@/lib/gestation";
 import { isValidDateStr } from "@/lib/dates";
 import { bmiOf, categoryOfBmi } from "@/lib/weight";
@@ -135,6 +141,104 @@ export function ProfileForm({
 
       <Button onClick={handleSave} disabled={pending}>
         {pending ? "保存中…" : "保存档案"}
+      </Button>
+    </div>
+  );
+}
+
+export interface SelfProfileInitial {
+  name: string;
+  gender: string;
+  birthDate: string;
+}
+
+/** 本人资料：头像、姓名、性别、出生日期（展示在族谱树卡片上） */
+export function SelfProfileForm({
+  memberId,
+  initial,
+  avatarVersion,
+  today,
+}: {
+  memberId: number;
+  initial: SelfProfileInitial;
+  avatarVersion: number | null;
+  today: string;
+}) {
+  const [name, setName] = useState(initial.name);
+  const [gender, setGender] = useState(initial.gender);
+  const [birthDate, setBirthDate] = useState(initial.birthDate);
+  const [avatar, setAvatar] = useState<string | null | undefined>(undefined);
+  const [pending, startTransition] = useTransition();
+  const initialUrl =
+    avatarVersion != null ? `/api/avatar/${memberId}?v=${avatarVersion}` : null;
+
+  function handleSave() {
+    if (!name.trim()) {
+      toast.error("请填写姓名或称呼");
+      return;
+    }
+    if (birthDate && birthDate > today) {
+      toast.error("出生日期不能晚于今天");
+      return;
+    }
+    startTransition(async () => {
+      const res = await updateOwnProfile({ name, gender, birthDate, avatar });
+      if (res.ok) {
+        toast.success(res.message ?? "已保存");
+        setAvatar(undefined);
+      } else {
+        toast.error(res.error);
+      }
+    });
+  }
+
+  return (
+    <div className="space-y-4">
+      <AvatarPicker
+        name={name || "我"}
+        gender={gender}
+        memberId={memberId}
+        initialUrl={initialUrl}
+        value={avatar}
+        onChange={setAvatar}
+        disabled={pending}
+      />
+      <div className="grid gap-4 sm:grid-cols-3">
+        <div className="space-y-1.5">
+          <Label htmlFor="sp-name">姓名 / 称呼</Label>
+          <Input
+            id="sp-name"
+            value={name}
+            maxLength={20}
+            placeholder="如：小美"
+            onChange={(e) => setName(e.target.value)}
+          />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="sp-gender">性别</Label>
+          <Select
+            id="sp-gender"
+            value={gender}
+            onChange={(e) => setGender(e.target.value)}
+          >
+            <option value="">未填写</option>
+            <option value="male">男</option>
+            <option value="female">女</option>
+          </Select>
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="sp-birth">出生日期</Label>
+          <Input
+            id="sp-birth"
+            type="date"
+            max={today}
+            value={birthDate}
+            onChange={(e) => setBirthDate(e.target.value)}
+          />
+        </div>
+      </div>
+      <Button onClick={handleSave} disabled={pending}>
+        {pending ? "保存中…" : "保存个人资料"}
       </Button>
     </div>
   );

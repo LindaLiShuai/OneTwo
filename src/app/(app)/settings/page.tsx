@@ -3,7 +3,12 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { Download, LogOut } from "lucide-react";
 import { logoutAction } from "@/actions/auth";
-import { IdentifierForm, PasswordForm, ProfileForm } from "@/components/profile-forms";
+import {
+  IdentifierForm,
+  PasswordForm,
+  ProfileForm,
+  SelfProfileForm,
+} from "@/components/profile-forms";
 import { SettingsSkeleton } from "@/components/skeletons";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -32,6 +37,30 @@ async function SettingsContent() {
 
   return (
     <>
+      <Card>
+        <CardHeader>
+          <CardTitle>个人资料</CardTitle>
+          <CardDescription>
+            头像、姓名、性别与出生日期会展示在家族树中；老人与孩子建议由主账号在「家庭」中维护
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <SelfProfileForm
+            key={member.id}
+            memberId={member.id}
+            avatarVersion={
+              member.avatarUpdatedAt ? member.avatarUpdatedAt.getTime() : null
+            }
+            today={todayStr()}
+            initial={{
+              name: member.name,
+              gender: member.gender ?? "",
+              birthDate: member.birthDate ?? "",
+            }}
+          />
+        </CardContent>
+      </Card>
+
       {member.module === "pregnancy" && (
         <Card>
           <CardHeader>

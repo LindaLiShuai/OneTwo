@@ -66,12 +66,25 @@ export interface CreateMemberInput {
   password: string;
   lmpDate?: string;
   nickname?: string;
+  gender?: string;
+  birthDate?: string;
+  avatar?: string | null;
 }
 
 export interface UpdateMemberInput {
   name: string;
   relation: string;
   generation: number;
+  gender?: string;
+  birthDate?: string;
+  avatar?: string | null;
+}
+
+export interface SelfProfileInput {
+  name: string;
+  gender?: string;
+  birthDate?: string;
+  avatar?: string | null;
 }
 
 export type AuthFormState = { error?: string } | null;

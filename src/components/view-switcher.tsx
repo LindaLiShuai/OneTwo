@@ -8,8 +8,8 @@ import { Select } from "@/components/ui/field";
 export interface ViewOption {
   id: number;
   name: string;
-  relation: string;
-  isSelf: boolean;
+  /** 相对当前登录人的称谓，自己为「我」 */
+  kinLabel: string;
 }
 
 export function ViewSwitcher({
@@ -41,8 +41,7 @@ export function ViewSwitcher({
       >
         {members.map((m) => (
           <option key={m.id} value={m.id}>
-            {m.name}
-            {m.isSelf ? "（我）" : `（${m.relation}）`}
+            {m.name}（{m.kinLabel}）
           </option>
         ))}
       </Select>

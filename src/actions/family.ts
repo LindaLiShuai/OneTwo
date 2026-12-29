@@ -4,7 +4,8 @@ import { revalidatePath } from "next/cache";
 import { and, eq } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import { getDb } from "@/db";
-import { familyMembers, moduleGrants, pregnancies, users } from "@/db/schema";
+import { familyMembers, memberAvatars, moduleGrants, pregnancies, users } from "@/db/schema";
+import { AVATAR_INVALID_ERROR, applyMemberAvatar, parseAvatarDataUrl } from "@/lib/avatar";
 import { getFamilyMembers, requireViewer } from "@/lib/session";
 import { isValidDateStr, todayStr } from "@/lib/dates";
 import {
@@ -20,6 +21,7 @@ import {
   isModulePermission,
   type FamilyModule,
 } from "@/lib/permissions";
+import { parseBirthDateInput, parseGenderInput } from "@/lib/profile";
 import type { ActionResult, CreateMemberInput, UpdateMemberInput } from "@/lib/action-types";
 
 export async function createMember(input: CreateMemberInput): Promise<ActionResult> {
@@ -47,6 +49,16 @@ export async function createMember(input: CreateMemberInput): Promise<ActionResu
     return { ok: false, error: `登录账号格式不正确，请填写${IDENTIFIER_HINT}` };
   }
   if (password.length < 8) return { ok: false, error: "初始密码至少 8 位" };
+
+  const genderResult = parseGenderInput(input.gender);
+  if (!genderResult.ok) return { ok: false, error: genderResult.error };
+  const birthResult = parseBirthDateInput(input.birthDate, todayStr());
+  if (!birthResult.ok) return { ok: false, error: birthResult.error };
+  const avatarRaw = input.avatar;
+  const parsedAvatar = typeof avatarRaw === "string" ? parseAvatarDataUrl(avatarRaw) : null;
+  if (typeof avatarRaw === "string" && !parsedAvatar) {
+    return { ok: false, error: AVATAR_INVALID_ERROR };
+  }
 
   let lmpDate: string | null = null;
   let nickname = "宝宝";
@@ -86,15 +98,30 @@ export async function createMember(input: CreateMemberInput): Promise<ActionResu
       .returning();
     pregnancyId = p.id;
   }
-  await db.insert(familyMembers).values({
-    userId: user.id,
-    name,
-    relation,
-    generation,
-    module: mod,
-    role: "member",
-    pregnancyId,
-  });
+  const avatarNow = new Date();
+  const [member] = await db
+    .insert(familyMembers)
+    .values({
+      userId: user.id,
+      name,
+      relation,
+      generation,
+      module: mod,
+      role: "member",
+      pregnancyId,
+      gender: genderResult.value,
+      birthDate: birthResult.value,
+      avatarUpdatedAt: parsedAvatar ? avatarNow : null,
+    })
+    .returning();
+  if (parsedAvatar && member) {
+    await db.insert(memberAvatars).values({
+      memberId: member.id,
+      mime: parsedAvatar.mime,
+      dataBase64: parsedAvatar.dataBase64,
+      updatedAt: avatarNow,
+    });
+  }
   revalidatePath("/family");
   revalidatePath("/", "layout");
   return { ok: true, message: `已添加成员「${name}」` };
@@ -115,6 +142,13 @@ export async function updateMember(
   if (!(GENERATIONS as readonly number[]).includes(generation)) {
     return { ok: false, error: "辈分无效" };
   }
+  const genderResult = parseGenderInput(input.gender);
+  if (!genderResult.ok) return { ok: false, error: genderResult.error };
+  const birthResult = parseBirthDateInput(input.birthDate, todayStr());
+  if (!birthResult.ok) return { ok: false, error: birthResult.error };
+  if (typeof input.avatar === "string" && !parseAvatarDataUrl(input.avatar)) {
+    return { ok: false, error: AVATAR_INVALID_ERROR };
+  }
 
   const db = getDb();
   const [target] = await db
@@ -125,9 +159,16 @@ export async function updateMember(
   if (!target) return { ok: false, error: "成员不存在" };
   await db
     .update(familyMembers)
-    .set({ name, relation, generation })
+    .set({
+      name,
+      relation,
+      generation,
+      gender: genderResult.value,
+      birthDate: birthResult.value,
+    })
     .where(eq(familyMembers.id, memberId));
   await db.update(users).set({ displayName: name }).where(eq(users.id, target.userId));
+  await applyMemberAvatar(memberId, input.avatar);
   revalidatePath("/family");
   revalidatePath("/", "layout");
   return { ok: true, message: "成员信息已保存" };

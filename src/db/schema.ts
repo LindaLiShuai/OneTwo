@@ -181,10 +181,25 @@ export const familyMembers = pgTable("family_members", {
   module: text("module").notNull().default("general"),
   /** owner 主账号 / member 家庭成员 */
   role: text("role").notNull().default("member"),
+  /** 性别：male / female / null 未填写 */
+  gender: text("gender"),
+  /** 出生日期（可选，用于计算年龄） */
+  birthDate: date("birth_date", { mode: "string" }),
+  /** 头像版本时间；非空表示 member_avatars 中有头像 */
+  avatarUpdatedAt: timestamp("avatar_updated_at", { withTimezone: true }),
   pregnancyId: integer("pregnancy_id").references(() => pregnancies.id, {
     onDelete: "set null",
   }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const memberAvatars = pgTable("member_avatars", {
+  memberId: integer("member_id")
+    .primaryKey()
+    .references(() => familyMembers.id, { onDelete: "cascade" }),
+  mime: text("mime").notNull(),
+  dataBase64: text("data_base64").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
 export const moduleGrants = pgTable(
@@ -259,6 +274,7 @@ export type CheckupStatus = typeof checkupStatuses.$inferSelect;
 export type Checkup = typeof checkups.$inferSelect;
 export type PeriodSummary = typeof periodSummaries.$inferSelect;
 export type FamilyMember = typeof familyMembers.$inferSelect;
+export type MemberAvatar = typeof memberAvatars.$inferSelect;
 export type ModuleGrant = typeof moduleGrants.$inferSelect;
 export type GeneralRecord = typeof generalRecords.$inferSelect;
 export type Medication = typeof medications.$inferSelect;

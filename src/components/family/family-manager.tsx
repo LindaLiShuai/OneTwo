@@ -11,14 +11,17 @@ import {
   updateMember,
 } from "@/actions/family";
 import { switchView } from "@/actions/view";
+import { AvatarPicker } from "@/components/avatar-picker";
+import { FamilyTreeCard, type TreeMember } from "@/components/family/family-tree";
+import { MemberAvatar } from "@/components/family/member-avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardDescription, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Input, Label, Select } from "@/components/ui/field";
 import { cn } from "@/lib/utils";
 import { isValidDateStr } from "@/lib/dates";
+import { formatAge, relationToViewer } from "@/lib/kinship";
 import {
-  GENERATIONS,
   GENERATION_LABELS,
   MODULE_LABELS,
   RELATIONS,
@@ -40,11 +43,60 @@ function ModuleBadge({ module }: { module: string }) {
   );
 }
 
+function GenderField({
+  id,
+  value,
+  onChange,
+}: {
+  id: string;
+  value: string;
+  onChange: (v: string) => void;
+}) {
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor={id}>性别（用于族谱称谓）</Label>
+      <Select id={id} value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">未填写</option>
+        <option value="male">男</option>
+        <option value="female">女</option>
+      </Select>
+    </div>
+  );
+}
+
+function BirthDateField({
+  id,
+  value,
+  today,
+  onChange,
+}: {
+  id: string;
+  value: string;
+  today: string;
+  onChange: (v: string) => void;
+}) {
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor={id}>出生日期（用于展示年龄）</Label>
+      <Input
+        id={id}
+        type="date"
+        max={today}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    </div>
+  );
+}
+
 /* ---------------------------- 添加成员（主账号） ---------------------------- */
 
-function CreateMemberForm({ onDone }: { onDone: () => void }) {
+function CreateMemberForm({ today, onDone }: { today: string; onDone: () => void }) {
   const [name, setName] = useState("");
   const [relation, setRelation] = useState("父亲");
+  const [gender, setGender] = useState("");
+  const [birthDate, setBirthDate] = useState("");
+  const [avatar, setAvatar] = useState<string | null | undefined>(undefined);
   const [module, setModule] = useState<FamilyModule>("general");
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
@@ -55,6 +107,10 @@ function CreateMemberForm({ onDone }: { onDone: () => void }) {
   function handleSubmit() {
     if (!name.trim()) {
       toast.error("请填写称呼");
+      return;
+    }
+    if (birthDate && birthDate > today) {
+      toast.error("出生日期不能晚于今天");
       return;
     }
     if (password.length < 8) {
@@ -75,6 +131,9 @@ function CreateMemberForm({ onDone }: { onDone: () => void }) {
         password,
         lmpDate: module === "pregnancy" ? lmpDate : undefined,
         nickname: module === "pregnancy" ? nickname : undefined,
+        gender,
+        birthDate,
+        avatar,
       });
       if (res.ok) {
         toast.success(res.message ?? "已添加");
@@ -94,9 +153,16 @@ function CreateMemberForm({ onDone }: { onDone: () => void }) {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
+        <AvatarPicker
+          name={name || "新成员"}
+          gender={gender}
+          value={avatar}
+          onChange={setAvatar}
+          disabled={pending}
+        />
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
-            <Label htmlFor="cm-name">称呼</Label>
+            <Label htmlFor="cm-name">称呼 / 姓名</Label>
             <Input
               id="cm-name"
               value={name}
@@ -119,6 +185,8 @@ function CreateMemberForm({ onDone }: { onDone: () => void }) {
               ))}
             </Select>
           </div>
+          <GenderField id="cm-gender" value={gender} onChange={setGender} />
+          <BirthDateField id="cm-birth" value={birthDate} today={today} onChange={setBirthDate} />
           <div className="space-y-1.5">
             <Label htmlFor="cm-module">使用的模块</Label>
             <Select
@@ -285,26 +353,41 @@ function GrantsEditor({
 
 function MemberPanel({
   target,
+  kinLabel,
   members,
   viewerMemberId,
   isOwner,
+  today,
   onRemoved,
 }: {
   target: FamilyMemberView;
+  kinLabel: string;
   members: FamilyMemberView[];
   viewerMemberId: number;
   isOwner: boolean;
+  today: string;
   onRemoved: () => void;
 }) {
   const [pending, startTransition] = useTransition();
   const [editOpen, setEditOpen] = useState(false);
   const [editName, setEditName] = useState(target.name);
   const [editRelation, setEditRelation] = useState(target.relation);
+  const [editGender, setEditGender] = useState(target.gender ?? "");
+  const [editBirth, setEditBirth] = useState(target.birthDate ?? "");
+  const [editAvatar, setEditAvatar] = useState<string | null | undefined>(undefined);
   const [pwOpen, setPwOpen] = useState(false);
   const [newPw, setNewPw] = useState("");
 
   const canManageGrants = isOwner || target.id === viewerMemberId;
   const candidates = members.filter((m) => m.id !== target.id && m.role !== "owner");
+  const initialAvatarUrl =
+    target.avatarVersion != null ? `/api/avatar/${target.id}?v=${target.avatarVersion}` : null;
+  const profileMeta = [
+    target.gender === "male" ? "男" : target.gender === "female" ? "女" : null,
+    formatAge(target.birthDate, today),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   function enter() {
     startTransition(async () => {
@@ -317,15 +400,23 @@ function MemberPanel({
       toast.error("请填写称呼");
       return;
     }
+    if (editBirth && editBirth > today) {
+      toast.error("出生日期不能晚于今天");
+      return;
+    }
     startTransition(async () => {
       const res = await updateMember(target.id, {
         name: editName,
         relation: editRelation,
         generation: relationGeneration(editRelation),
+        gender: editGender,
+        birthDate: editBirth,
+        avatar: editAvatar,
       });
       if (res.ok) {
         toast.success(res.message ?? "已保存");
         setEditOpen(false);
+        setEditAvatar(undefined);
       } else {
         toast.error(res.error);
       }
@@ -372,18 +463,33 @@ function MemberPanel({
     <Card>
       <CardHeader>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <CardTitle>{target.name}</CardTitle>
-            <Badge variant="outline">{target.relation}</Badge>
-            <ModuleBadge module={target.module} />
-            {target.role === "owner" && <Badge variant="default">主账号</Badge>}
-            {target.id === viewerMemberId && <Badge variant="accent">我</Badge>}
+          <div className="flex min-w-0 items-center gap-3">
+            <MemberAvatar
+              memberId={target.id}
+              name={target.name}
+              gender={target.gender}
+              avatarVersion={target.avatarVersion}
+              size="md"
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              <CardTitle>{target.name}</CardTitle>
+              {target.id === viewerMemberId ? (
+                <Badge variant="accent">我</Badge>
+              ) : (
+                <Badge variant="outline">{kinLabel}</Badge>
+              )}
+              <ModuleBadge module={target.module} />
+              {target.role === "owner" && <Badge variant="default">主账号</Badge>}
+            </div>
           </div>
           <Button size="sm" onClick={enter} disabled={pending}>
             {target.id === viewerMemberId ? "进入我的记录" : `查看${target.name}的记录`}
           </Button>
         </div>
-        <CardDescription>登录账号：{target.identifierMasked}</CardDescription>
+        <CardDescription>
+          登录账号：{target.identifierMasked}
+          {profileMeta ? ` · ${profileMeta}` : ""}
+        </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         {canManageGrants ? (
@@ -429,38 +535,54 @@ function MemberPanel({
             </div>
 
             {editOpen && (
-              <div className="grid gap-3 rounded-lg border border-border/70 p-3 sm:grid-cols-3">
-                <div className="space-y-1.5">
-                  <Label htmlFor="em-name">称呼</Label>
-                  <Input
-                    id="em-name"
-                    value={editName}
-                    maxLength={20}
-                    onChange={(e) => setEditName(e.target.value)}
+              <div className="space-y-3 rounded-lg border border-border/70 p-3">
+                <AvatarPicker
+                  name={editName || target.name}
+                  gender={editGender}
+                  memberId={target.id}
+                  initialUrl={initialAvatarUrl}
+                  value={editAvatar}
+                  onChange={setEditAvatar}
+                  disabled={pending}
+                />
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="em-name">称呼 / 姓名</Label>
+                    <Input
+                      id="em-name"
+                      value={editName}
+                      maxLength={20}
+                      onChange={(e) => setEditName(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="em-relation">关系</Label>
+                    <Select
+                      id="em-relation"
+                      value={editRelation}
+                      onChange={(e) => setEditRelation(e.target.value)}
+                    >
+                      {RELATIONS.map((r) => (
+                        <option key={r.label} value={r.label}>
+                          {r.label}（{GENERATION_LABELS[r.generation]}）
+                        </option>
+                      ))}
+                      {!RELATIONS.some((r) => r.label === editRelation) && (
+                        <option value={editRelation}>{editRelation}</option>
+                      )}
+                    </Select>
+                  </div>
+                  <GenderField id="em-gender" value={editGender} onChange={setEditGender} />
+                  <BirthDateField
+                    id="em-birth"
+                    value={editBirth}
+                    today={today}
+                    onChange={setEditBirth}
                   />
                 </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="em-relation">关系</Label>
-                  <Select
-                    id="em-relation"
-                    value={editRelation}
-                    onChange={(e) => setEditRelation(e.target.value)}
-                  >
-                    {RELATIONS.map((r) => (
-                      <option key={r.label} value={r.label}>
-                        {r.label}（{GENERATION_LABELS[r.generation]}）
-                      </option>
-                    ))}
-                    {!RELATIONS.some((r) => r.label === editRelation) && (
-                      <option value={editRelation}>{editRelation}</option>
-                    )}
-                  </Select>
-                </div>
-                <div className="flex items-end">
-                  <Button size="sm" onClick={saveEdit} disabled={pending}>
-                    {pending ? "保存中…" : "保存信息"}
-                  </Button>
-                </div>
+                <Button size="sm" onClick={saveEdit} disabled={pending}>
+                  {pending ? "保存中…" : "保存信息"}
+                </Button>
               </div>
             )}
 
@@ -496,97 +618,69 @@ export function FamilyManager({
   members,
   viewerMemberId,
   isOwner,
+  today,
 }: {
   members: FamilyMemberView[];
   viewerMemberId: number;
   isOwner: boolean;
+  today: string;
 }) {
   const [selectedId, setSelectedId] = useState<number>(viewerMemberId);
   const [showCreate, setShowCreate] = useState(false);
 
   const effectiveId = members.some((m) => m.id === selectedId) ? selectedId : viewerMemberId;
-  const selected =
-    members.find((m) => m.id === effectiveId) ?? members[0] ?? null;
+  const selected = members.find((m) => m.id === effectiveId) ?? members[0] ?? null;
+  const viewer = members.find((m) => m.id === viewerMemberId) ?? null;
+  const owner = members.find((m) => m.role === "owner") ?? null;
+  const treeMembers: TreeMember[] = members.map((m) => ({
+    id: m.id,
+    name: m.name,
+    gender: m.gender,
+    avatarVersion: m.avatarVersion,
+    generation: m.generation,
+    module: m.module,
+    role: m.role,
+    kinLabel: viewer ? relationToViewer(viewer, m, owner?.gender) : m.relation,
+    age: formatAge(m.birthDate, today),
+    isSelf: m.id === viewerMemberId,
+  }));
 
   return (
     <div className="space-y-4">
-      {/* 族谱树 */}
-      <Card>
-        <CardHeader className="flex-row items-start justify-between gap-2">
-          <div>
-            <CardTitle>家族树</CardTitle>
-            <CardDescription>按辈分排列，点击成员查看代记权限与成员管理</CardDescription>
-          </div>
-          {isOwner && !showCreate && (
+      <FamilyTreeCard
+        members={treeMembers}
+        activeId={effectiveId}
+        onSelect={setSelectedId}
+        title="家族树"
+        caption="按辈分排列，称谓以当前登录人为基准；点击成员查看代记权限与成员管理"
+        headerAction={
+          isOwner && !showCreate ? (
             <Button size="sm" onClick={() => setShowCreate(true)}>
               <Plus className="size-3.5" />
               添加成员
             </Button>
-          )}
-        </CardHeader>
-        <CardContent className="space-y-2.5">
-          {GENERATIONS.map((g) => {
-            const group = members.filter((m) => m.generation === g);
-            if (group.length === 0) return null;
-            return (
-              <div key={g} className="flex items-start gap-2.5">
-                <div className="w-10 shrink-0 pt-2 text-right text-xs text-muted-foreground">
-                  {GENERATION_LABELS[g]}
-                </div>
-                <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">
-                  {group.map((m) => {
-                    const active = m.id === effectiveId;
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => setSelectedId(m.id)}
-                        className={cn(
-                          "cursor-pointer rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors",
-                          active
-                            ? "border-primary bg-primary/10 ring-1 ring-primary/30"
-                            : "border-border bg-card hover:bg-muted"
-                        )}
-                      >
-                        <span className="font-medium">{m.name}</span>
-                        <span className="ml-1 text-muted-foreground">{m.relation}</span>
-                        {m.role === "owner" && (
-                          <span className="ml-1 rounded bg-primary/10 px-1 text-[10px] text-primary">
-                            主账号
-                          </span>
-                        )}
-                        {m.id === viewerMemberId && (
-                          <span className="ml-1 rounded bg-accent px-1 text-[10px] text-accent-foreground">
-                            我
-                          </span>
-                        )}
-                        <span className="ml-1 text-[10px] text-muted-foreground">
-                          {MODULE_LABELS[m.module as FamilyModule] ?? m.module}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            );
-          })}
+          ) : undefined
+        }
+        footer={
           <p className="pt-1 text-xs text-muted-foreground">
             所有家庭成员都可以查看全部数据；成员的数据默认只能自己记录，可在此把某个项目的代记权限授予其他成员。
           </p>
-        </CardContent>
-      </Card>
+        }
+      />
 
       {isOwner && showCreate && (
-        <CreateMemberForm onDone={() => setShowCreate(false)} />
+        <CreateMemberForm today={today} onDone={() => setShowCreate(false)} />
       )}
 
       {selected && (
         <MemberPanel
           key={selected.id}
           target={selected}
+          kinLabel={treeMembers.find((m) => m.id === selected.id)?.kinLabel ?? selected.relation}
           members={members}
           viewerMemberId={viewerMemberId}
           isOwner={isOwner}
+          today={today}
           onRemoved={() => setSelectedId(viewerMemberId)}
         />
       )}

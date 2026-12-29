@@ -8,7 +8,7 @@ import {
   NotebookPen,
   Pill,
 } from "lucide-react";
-import { FamilyOverviewCards } from "@/components/family/family-overview";
+import { HomeFamilyTree, type TreeMember } from "@/components/family/family-tree";
 import { DashboardSkeleton } from "@/components/skeletons";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -23,7 +23,7 @@ import {
 import { CHECKUP_STATUS_LABELS, MOOD_LABELS, SLEEP_QUALITY_LABELS, SYMPTOM_LEVELS } from "@/lib/constants";
 import { fmtFullCn, todayStr, weekdayCn } from "@/lib/dates";
 import { TRIMESTER_NAMES } from "@/lib/gestation";
-import { getFamilyMembers, requireView } from "@/lib/session";
+import { requireView } from "@/lib/session";
 import { round1 } from "@/lib/utils";
 import type { FamilyMember, Pregnancy } from "@/db/schema";
 
@@ -49,19 +49,30 @@ export default function DashboardPage() {
 async function HomeContent() {
   const ctx = await requireView();
   const today = todayStr();
-  const [members, overviews] = await Promise.all([
-    getFamilyMembers(),
-    getFamilyOverviews(ctx.member.id, ctx.target.id, today),
-  ]);
+  const overviews = await getFamilyOverviews(ctx.member.id, ctx.target.id, today);
   const greeting = ctx.user.displayName ? `你好，${ctx.user.displayName}` : "你好";
   const target = ctx.target;
 
-  const overview =
-    members.length > 1 ? <FamilyOverviewCards members={overviews} /> : null;
+  const treeMembers: TreeMember[] = overviews.map((m) => ({
+    id: m.id,
+    name: m.name,
+    gender: m.gender,
+    avatarVersion: m.avatarVersion,
+    generation: m.generation,
+    module: m.module,
+    role: m.role,
+    kinLabel: m.kinLabel,
+    age: m.age,
+    isSelf: m.isSelf,
+    viewing: m.isTarget,
+    todayRecorded: m.todayRecorded,
+  }));
+  const overview = <HomeFamilyTree members={treeMembers} />;
+  const targetKin = overviews.find((o) => o.isTarget)?.kinLabel ?? target.relation;
   const viewingHint = !ctx.isSelf ? (
     <p className="text-xs text-muted-foreground">
-      正在查看 <span className="font-medium text-foreground">{target.name}</span>（{target.relation}
-      ）的记录，可在顶部下拉或上方卡片切换
+      正在查看 <span className="font-medium text-foreground">{target.name}</span>（{targetKin}
+      ）的今日概览，点击上方家族树卡片可切换其他成员
     </p>
   ) : null;
 
@@ -73,7 +84,7 @@ async function HomeContent() {
         </p>
         {overview}
         {viewingHint}
-        <GeneralHome member={target} today={today} />
+        <GeneralHome member={target} kinLabel={targetKin} today={today} />
       </div>
     );
   }
@@ -403,7 +414,15 @@ async function PregnancyHome({ pregnancy, today }: { pregnancy: Pregnancy; today
 
 /* ---------------------------- 常规指标首页 ---------------------------- */
 
-async function GeneralHome({ member, today }: { member: FamilyMember; today: string }) {
+async function GeneralHome({
+  member,
+  kinLabel,
+  today,
+}: {
+  member: FamilyMember;
+  kinLabel: string;
+  today: string;
+}) {
   const d: GeneralHomeData = await getGeneralHomeData(member.id, today);
   const recordedToday = d.todayRecord != null || d.todayMeds.length > 0;
 
@@ -415,7 +434,7 @@ async function GeneralHome({ member, today }: { member: FamilyMember; today: str
             <div>
               <h1 className="text-3xl font-bold tracking-tight text-primary">常规指标</h1>
               <p className="mt-1.5 text-sm text-muted-foreground">
-                {member.name} · {member.relation}
+                {member.name} · {kinLabel}
               </p>
             </div>
             <div className="rounded-xl border border-border/60 bg-card/70 px-4 py-3 text-right shadow-xs">

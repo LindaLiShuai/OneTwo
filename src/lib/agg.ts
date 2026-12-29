@@ -26,6 +26,7 @@ import {
   type Trimester,
 } from "./gestation";
 import { BP_WARN_DIASTOLIC, BP_WARN_SYSTOLIC, NUTRIENTS } from "./constants";
+import { formatAge, relationToViewer } from "./kinship";
 import { bmiOf, categoryOfBmi, weightGainBand, type WeightCategory } from "./weight";
 import { round1 } from "./utils";
 
@@ -937,6 +938,9 @@ export interface FamilyMemberView {
   generation: number;
   module: string;
   role: string;
+  gender: string | null;
+  birthDate: string | null;
+  avatarVersion: number | null;
   identifierMasked: string;
   /** 权限项 key → 被授权代记的家庭成员 userId 列表 */
   grants: Record<string, number[]>;
@@ -986,6 +990,9 @@ export async function getFamilyMembersWithGrants(): Promise<FamilyMemberView[]> 
     generation: m.generation,
     module: m.module,
     role: m.role,
+    gender: m.gender,
+    birthDate: m.birthDate,
+    avatarVersion: m.avatarUpdatedAt ? m.avatarUpdatedAt.getTime() : null,
     identifierMasked: maskedByUser.get(m.userId) ?? "",
     grants: grantsByTarget.get(m.id) ?? {},
   }));
@@ -999,8 +1006,14 @@ export interface FamilyMemberOverview {
   generation: number;
   module: string;
   role: string;
+  gender: string | null;
+  avatarVersion: number | null;
   isSelf: boolean;
   isTarget: boolean;
+  /** 相对当前登录人的称谓（如 父亲 / 姐妹 / 配偶的兄弟 / 我） */
+  kinLabel: string;
+  /** 年龄展示（如 36 岁 / 8 个月），未填出生日期为 null */
+  age: string | null;
   todayRecorded: boolean;
   todayLine: string;
   subtitle: string;
@@ -1031,6 +1044,8 @@ export async function getFamilyOverviews(
   for (const m of todayMeds) {
     medCountByMember.set(m.memberId, (medCountByMember.get(m.memberId) ?? 0) + 1);
   }
+  const viewer = members.find((m) => m.id === viewerMemberId) ?? null;
+  const owner = members.find((m) => m.role === "owner") ?? null;
 
   return members.map((m) => {
     let subtitle = "常规指标";
@@ -1062,8 +1077,12 @@ export async function getFamilyOverviews(
       generation: m.generation,
       module: m.module,
       role: m.role,
+      gender: m.gender,
+      avatarVersion: m.avatarUpdatedAt ? m.avatarUpdatedAt.getTime() : null,
       isSelf: m.id === viewerMemberId,
       isTarget: m.id === targetId,
+      kinLabel: viewer ? relationToViewer(viewer, m, owner?.gender) : m.relation,
+      age: formatAge(m.birthDate, today),
       todayRecorded,
       todayLine,
       subtitle,
@@ -1096,6 +1115,8 @@ export async function buildFamilyExport() {
       generation: m.generation,
       module: m.module,
       role: m.role,
+      gender: m.gender,
+      birthDate: m.birthDate,
       account: {
         identifierMasked: u?.masked ?? "",
         displayName: u?.displayName ?? "",

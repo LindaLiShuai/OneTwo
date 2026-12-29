@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import { FamilyManager } from "@/components/family/family-manager";
 import { SettingsSkeleton } from "@/components/skeletons";
 import { getFamilyMembersWithGrants } from "@/lib/agg";
+import { todayStr } from "@/lib/dates";
 import { requireViewer } from "@/lib/session";
 
 export const metadata: Metadata = { title: "家庭" };
@@ -28,9 +29,11 @@ async function FamilyContent() {
   const members = await getFamilyMembersWithGrants();
   return (
     <FamilyManager
+      key={viewer.member.id}
       members={members}
       viewerMemberId={viewer.member.id}
       isOwner={viewer.isOwner}
+      today={todayStr()}
     />
   );
 }

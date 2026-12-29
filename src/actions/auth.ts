@@ -5,7 +5,8 @@ import { redirect } from "next/navigation";
 import bcrypt from "bcryptjs";
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
-import { familyMembers, pregnancies, users } from "@/db/schema";
+import { familyMembers, memberAvatars, pregnancies, users } from "@/db/schema";
+import { AVATAR_INVALID_ERROR, parseAvatarDataUrl } from "@/lib/avatar";
 import { SESSION_COOKIE, sessionCookieOptions, signSession } from "@/lib/auth";
 import { isValidDateStr, todayStr } from "@/lib/dates";
 import { lmpFromEdd } from "@/lib/gestation";
@@ -16,6 +17,7 @@ import {
   maskIdentifier,
   normalizeIdentifier,
 } from "@/lib/identifier";
+import { parseBirthDateInput, parseGenderInput } from "@/lib/profile";
 import type { AuthFormState } from "@/lib/action-types";
 
 export async function setupAction(
@@ -37,6 +39,13 @@ export async function setupAction(
     const nickname = String(formData.get("nickname") ?? "").trim() || "宝宝";
     let lmpDate = String(formData.get("lmpDate") ?? "").trim();
     const eddInput = String(formData.get("eddDate") ?? "").trim();
+    const genderResult = parseGenderInput(formData.get("gender"));
+    if (!genderResult.ok) return { error: genderResult.error };
+    const birthResult = parseBirthDateInput(formData.get("birthDate"), todayStr());
+    if (!birthResult.ok) return { error: birthResult.error };
+    const avatarRaw = String(formData.get("avatar") ?? "").trim();
+    const avatar = avatarRaw ? parseAvatarDataUrl(avatarRaw) : null;
+    if (avatarRaw && !avatar) return { error: AVATAR_INVALID_ERROR };
 
     if (identifierRaw.length > 100) return { error: "登录账号过长" };
     if (!detectIdentifierType(identifierRaw)) {
@@ -92,7 +101,22 @@ export async function setupAction(
       module: isPregnancy ? "pregnancy" : "general",
       role: "owner",
       pregnancyId,
+      gender: genderResult.value,
+      birthDate: birthResult.value,
+      avatarUpdatedAt: avatar ? new Date() : null,
     });
+    if (avatar) {
+      const [member] = await db
+        .select({ id: familyMembers.id })
+        .from(familyMembers)
+        .where(eq(familyMembers.userId, user.id))
+        .limit(1);
+      if (member) {
+        await db
+          .insert(memberAvatars)
+          .values({ memberId: member.id, mime: avatar.mime, dataBase64: avatar.dataBase64 });
+      }
+    }
 
     const token = await signSession(user.id);
     const store = await cookies();

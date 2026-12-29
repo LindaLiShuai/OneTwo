@@ -2,6 +2,7 @@
 
 import { useActionState, useState } from "react";
 import { loginAction, setupAction } from "@/actions/auth";
+import { AvatarPicker } from "@/components/avatar-picker";
 import { Button } from "@/components/ui/button";
 import { Input, Label, Select } from "@/components/ui/field";
 import { addDays, isValidDateStr } from "@/lib/dates";
@@ -49,6 +50,9 @@ export function SetupForm({ today }: { today: string }) {
   const [nickname, setNickname] = useState("");
   const [lmp, setLmp] = useState("");
   const [eddInput, setEddInput] = useState("");
+  const [gender, setGender] = useState("");
+  const [birthDate, setBirthDate] = useState("");
+  const [avatar, setAvatar] = useState<string | null | undefined>(undefined);
   const [clientError, setClientError] = useState<string | null>(null);
 
   const effectiveLmp = isValidDateStr(lmp)
@@ -76,6 +80,13 @@ export function SetupForm({ today }: { today: string }) {
         setClientError(null);
       }}
     >
+      <AvatarPicker
+        name={memberName || displayName || "我"}
+        gender={gender}
+        value={avatar}
+        onChange={setAvatar}
+        inputName="avatar"
+      />
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-1.5">
           <Label htmlFor="identifier">登录账号（{IDENTIFIER_HINT}）</Label>
@@ -110,6 +121,30 @@ export function SetupForm({ today }: { today: string }) {
             placeholder="例如：妈妈 / 我"
             value={memberName}
             onChange={(e) => setMemberName(e.target.value)}
+          />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="gender">性别（可选，用于族谱称谓）</Label>
+          <Select
+            id="gender"
+            name="gender"
+            value={gender}
+            onChange={(e) => setGender(e.target.value)}
+          >
+            <option value="">未填写</option>
+            <option value="male">男</option>
+            <option value="female">女</option>
+          </Select>
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="birthDate">出生日期（可选，用于展示年龄）</Label>
+          <Input
+            id="birthDate"
+            name="birthDate"
+            type="date"
+            max={today}
+            value={birthDate}
+            onChange={(e) => setBirthDate(e.target.value)}
           />
         </div>
         <div className="space-y-1.5">
