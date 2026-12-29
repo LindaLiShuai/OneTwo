@@ -7,6 +7,7 @@ import { users } from "@/db/schema";
 import { AuthShell } from "@/components/auth-shell";
 import { SetupForm } from "@/components/auth-forms";
 import { todayStr } from "@/lib/dates";
+import { getSessionUser } from "@/lib/session";
 
 export const metadata: Metadata = { title: "初始化" };
 
@@ -29,6 +30,7 @@ export default function SetupPage() {
 
 async function SetupGate() {
   await connection();
+  if (await getSessionUser()) redirect("/");
   const existing = await getDb().select({ id: users.id }).from(users).limit(1);
   if (existing.length > 0) redirect("/login");
   return (

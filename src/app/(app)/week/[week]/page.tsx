@@ -1,14 +1,14 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { AlertTriangle, ChevronLeft, ChevronRight } from "lucide-react";
 import { WeekSkeleton } from "@/components/skeletons";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { CheckupStatusButtons } from "@/components/checkup-status-buttons";
 import { SummaryEditor } from "@/components/summary-editor";
-import { getWeekData, type DayBundle } from "@/lib/agg";
+import { getMemberPregnancySafe, getWeekData, type DayBundle } from "@/lib/agg";
 import {
   CHECKUP_STATUS_LABELS,
   MOOD_LABELS,
@@ -18,7 +18,7 @@ import {
 } from "@/lib/constants";
 import { fmtCn, fmtRange, todayStr, weekdayCn } from "@/lib/dates";
 import { MAX_WEEK, TRIMESTER_NAMES, gestAgeAt, trimesterOfWeek } from "@/lib/gestation";
-import { requireSession } from "@/lib/session";
+import { canWrite, requireView } from "@/lib/session";
 import { cn, round1 } from "@/lib/utils";
 
 export async function generateMetadata({
@@ -95,8 +95,15 @@ async function WeekContent({ params }: { params: Promise<{ week: string }> }) {
     notFound();
   }
 
-  const { pregnancy } = await requireSession();
-  const d = await getWeekData(pregnancy, week);
+  const ctx = await requireView();
+  if (ctx.target.module !== "pregnancy") redirect("/");
+  const pregnancy = await getMemberPregnancySafe(ctx.target);
+  if (!pregnancy) redirect("/");
+  const [d, canStatus, canSummaries] = await Promise.all([
+    getWeekData(pregnancy, week),
+    canWrite(ctx, ctx.target, "checkups_status"),
+    canWrite(ctx, ctx.target, "summaries"),
+  ]);
   const lmp = pregnancy.lmpDate;
   const today = todayStr();
   const todayWeek = Math.floor((Date.parse(today) - Date.parse(lmp)) / 86400000 / 7);
@@ -151,6 +158,12 @@ async function WeekContent({ params }: { params: Promise<{ week: string }> }) {
           </span>
         )}
       </div>
+
+      {!ctx.isSelf && (
+        <p className="text-center text-xs text-muted-foreground">
+          正在查看 {ctx.target.name}（{ctx.target.relation}）的记录
+        </p>
+      )}
 
       {/* 自动聚合统计 */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
@@ -278,7 +291,11 @@ async function WeekContent({ params }: { params: Promise<{ week: string }> }) {
                 </div>
                 <p className="mt-1 text-xs text-muted-foreground">{s.description}</p>
                 <div className="mt-2">
-                  <CheckupStatusButtons scheduleId={s.id} status={s.status} />
+                  <CheckupStatusButtons
+                    scheduleId={s.id}
+                    status={s.status}
+                    readOnly={!canStatus}
+                  />
                 </div>
               </div>
             ))}
@@ -438,6 +455,7 @@ async function WeekContent({ params }: { params: Promise<{ week: string }> }) {
             type="week"
             number={week}
             initial={d.summary}
+            readOnly={!canSummaries}
             placeholder="例如：这周胃口恢复，但晚上睡不好。"
           />
         </CardContent>

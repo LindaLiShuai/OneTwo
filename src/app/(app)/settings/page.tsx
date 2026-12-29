@@ -1,13 +1,16 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
+import Link from "next/link";
 import { Download, LogOut } from "lucide-react";
 import { logoutAction } from "@/actions/auth";
-import { PasswordForm, ProfileForm } from "@/components/profile-forms";
+import { IdentifierForm, PasswordForm, ProfileForm } from "@/components/profile-forms";
 import { SettingsSkeleton } from "@/components/skeletons";
+import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { getMemberPregnancySafe } from "@/lib/agg";
 import { todayStr } from "@/lib/dates";
-import { getActivePregnancy, requireUser } from "@/lib/session";
+import { requireViewer } from "@/lib/session";
 
 export const metadata: Metadata = { title: "设置" };
 
@@ -23,40 +26,75 @@ export default function SettingsPage() {
 }
 
 async function SettingsContent() {
-  const user = await requireUser();
-  const pregnancy = await getActivePregnancy(user.id);
+  const { user, member, isOwner } = await requireViewer();
+  const pregnancy =
+    member.module === "pregnancy" ? await getMemberPregnancySafe(member) : null;
 
   return (
     <>
-      <Card>
-        <CardHeader>
-          <CardTitle>孕期档案</CardTitle>
-          <CardDescription>末次月经日期决定所有孕周、孕月与产检提醒的推算</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <ProfileForm
-            today={todayStr()}
-            isNew={!pregnancy}
-            initial={{
-              nickname: pregnancy?.nickname ?? "",
-              lmpDate: pregnancy?.lmpDate ?? "",
-              heightCm: pregnancy?.heightCm?.toString() ?? "",
-              prePregnancyWeightKg: pregnancy?.prePregnancyWeightKg?.toString() ?? "",
-            }}
-          />
-        </CardContent>
-      </Card>
+      {member.module === "pregnancy" && (
+        <Card>
+          <CardHeader>
+            <CardTitle>孕期档案</CardTitle>
+            <CardDescription>末次月经日期决定所有孕周、孕月与产检提醒的推算</CardDescription>
+          </CardHeader>
+          <CardContent>
+            {pregnancy ? (
+              <ProfileForm
+                today={todayStr()}
+                isNew={false}
+                initial={{
+                  nickname: pregnancy.nickname ?? "",
+                  lmpDate: pregnancy.lmpDate,
+                  heightCm: pregnancy.heightCm?.toString() ?? "",
+                  prePregnancyWeightKg: pregnancy.prePregnancyWeightKg?.toString() ?? "",
+                }}
+              />
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                尚未建立孕期档案，请联系主账号在
+                <Link href="/family" className="mx-1 text-primary underline-offset-2 hover:underline">
+                  家庭
+                </Link>
+                中处理。
+              </p>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardHeader>
           <CardTitle>账号</CardTitle>
           <CardDescription>
-            {user.email}
-            {user.displayName ? ` · ${user.displayName}` : ""}
+            <span className="inline-flex flex-wrap items-center gap-1.5">
+              <span>{member.name}
+                {member.relation ? `（${member.relation}）` : ""}</span>
+              <Badge variant={isOwner ? "default" : "secondary"}>
+                {isOwner ? "主账号" : "家庭成员"}
+              </Badge>
+              {user.displayName && <span>· {user.displayName}</span>}
+            </span>
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <PasswordForm />
+          <div className="rounded-lg border border-border/70 p-3">
+            <div className="mb-2 text-sm font-medium">登录账号</div>
+            <IdentifierForm currentMasked={user.identifierMasked} />
+          </div>
+          <div className="rounded-lg border border-border/70 p-3">
+            <div className="mb-2 text-sm font-medium">修改密码</div>
+            <PasswordForm />
+          </div>
+          {isOwner && (
+            <p className="text-xs text-muted-foreground">
+              创建/管理家庭成员账号与分配模块权限，请前往
+              <Link href="/family" className="mx-1 text-primary underline-offset-2 hover:underline">
+                家庭
+              </Link>
+              页。
+            </p>
+          )}
           <div className="border-t border-border/70 pt-4">
             <form action={logoutAction}>
               <Button type="submit" variant="outline">
@@ -68,18 +106,22 @@ async function SettingsContent() {
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>数据导出</CardTitle>
-          <CardDescription>导出全部记录（JSON 格式），可用于备份或就诊前整理</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <a href="/api/export" className={buttonVariants({ variant: "outline" })}>
-            <Download className="size-4" />
-            下载 JSON 备份
-          </a>
-        </CardContent>
-      </Card>
+      {isOwner && (
+        <Card>
+          <CardHeader>
+            <CardTitle>数据导出</CardTitle>
+            <CardDescription>
+              导出全家所有成员的记录（JSON 格式），可用于备份或就诊前整理
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <a href="/api/export" className={buttonVariants({ variant: "outline" })}>
+              <Download className="size-4" />
+              下载全家 JSON 备份
+            </a>
+          </CardContent>
+        </Card>
+      )}
     </>
   );
 }

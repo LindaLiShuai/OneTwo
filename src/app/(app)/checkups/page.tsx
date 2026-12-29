@@ -5,11 +5,11 @@ import { CheckupsSkeleton } from "@/components/skeletons";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { CheckupStatusButtons } from "@/components/checkup-status-buttons";
-import { getAllCheckups, getAllScheduleWithStatus } from "@/lib/agg";
+import { getAllCheckups, getAllScheduleWithStatus, getMemberPregnancySafe } from "@/lib/agg";
 import { CHECKUP_STATUS_LABELS } from "@/lib/constants";
 import { fmtCn, weekdayCn } from "@/lib/dates";
 import { TRIMESTER_NAMES, type Trimester, trimesterOfWeek } from "@/lib/gestation";
-import { requireSession } from "@/lib/session";
+import { canWrite, requireView } from "@/lib/session";
 
 export const metadata: Metadata = { title: "产检" };
 
@@ -39,10 +39,44 @@ export default function CheckupsPage() {
 }
 
 async function CheckupsContent() {
-  const { pregnancy } = await requireSession();
-  const [items, checkups] = await Promise.all([
+  const ctx = await requireView();
+  const target = ctx.target;
+
+  if (target.module !== "pregnancy") {
+    return (
+      <div className="space-y-4">
+        <h1 className="text-xl font-semibold">产检时间表</h1>
+        <Card>
+          <CardContent className="p-5 text-sm text-muted-foreground">
+            成员「{target.name}」使用常规指标模块，没有产检计划。可以切换到孕期成员查看，或回到
+            <Link href="/" className="mx-1 text-primary underline-offset-2 hover:underline">
+              首页
+            </Link>
+            。
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
+  const pregnancy = await getMemberPregnancySafe(target);
+  if (!pregnancy) {
+    return (
+      <div className="space-y-4">
+        <h1 className="text-xl font-semibold">产检时间表</h1>
+        <Card>
+          <CardContent className="p-5 text-sm text-muted-foreground">
+            成员「{target.name}」尚未建立孕期档案，暂无产检计划。
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
+  const [items, checkups, canStatus] = await Promise.all([
     getAllScheduleWithStatus(pregnancy.id),
     getAllCheckups(pregnancy.id),
+    canWrite(ctx, target, "checkups_status"),
   ]);
 
   const doneCount = items.filter((s) => s.status === "done").length;
@@ -54,6 +88,11 @@ async function CheckupsContent() {
         <p className="mt-1 text-sm text-muted-foreground">
           通用产检项目按孕周自动匹配，已完成 {doneCount}/{items.length} 项
         </p>
+        {!ctx.isSelf && (
+          <p className="mt-1 text-xs text-muted-foreground">
+            正在查看 {target.name}（{target.relation}）的产检记录
+          </p>
+        )}
       </div>
 
       {TRIMESTER_GROUPS.map(({ trimester, range }) => {
@@ -82,7 +121,11 @@ async function CheckupsContent() {
                   </div>
                   <p className="mt-1 text-xs text-muted-foreground">{s.description}</p>
                   <div className="mt-2">
-                    <CheckupStatusButtons scheduleId={s.id} status={s.status} />
+                    <CheckupStatusButtons
+                      scheduleId={s.id}
+                      status={s.status}
+                      readOnly={!canStatus}
+                    />
                   </div>
                 </div>
               ))}

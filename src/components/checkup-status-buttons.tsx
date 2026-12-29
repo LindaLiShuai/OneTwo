@@ -16,9 +16,11 @@ const activeClass: Record<string, string> = {
 export function CheckupStatusButtons({
   scheduleId,
   status,
+  readOnly = false,
 }: {
   scheduleId: number;
   status: string;
+  readOnly?: boolean;
 }) {
   const [pending, startTransition] = useTransition();
 
@@ -29,6 +31,8 @@ export function CheckupStatusButtons({
       if (!res.ok) toast.error(res.error);
     });
   }
+
+  if (readOnly) return null;
 
   return (
     <div className="flex flex-wrap gap-1">

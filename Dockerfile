@@ -26,6 +26,7 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY package.json ./
 COPY drizzle ./drizzle
 COPY src/db ./src/db
+COPY src/lib ./src/lib
 CMD ["node", "--import", "tsx", "src/db/migrate.ts"]
 
 # 生产运行时（Next standalone）

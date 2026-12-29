@@ -8,6 +8,7 @@ const items = [
   { href: "/", label: "首页" },
   { href: "/trends", label: "趋势" },
   { href: "/checkups", label: "产检" },
+  { href: "/family", label: "家庭" },
   { href: "/settings", label: "设置" },
 ];
 

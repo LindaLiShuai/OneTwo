@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { getDb } from "@/db";
 import { periodSummaries } from "@/db/schema";
-import { requireSession } from "@/lib/session";
+import { requirePregnancyWrite } from "@/lib/session";
 import { MAX_WEEK, MONTHS, monthOfWeek } from "@/lib/gestation";
 import type { ActionResult } from "@/lib/action-types";
 
@@ -12,7 +12,9 @@ export async function saveSummary(
   periodNumber: number,
   text: string
 ): Promise<ActionResult> {
-  const { pregnancy } = await requireSession();
+  const guard = await requirePregnancyWrite("summaries");
+  if (!guard.ok) return { ok: false, error: guard.error };
+  const { pregnancy } = guard;
   if (periodType !== "week" && periodType !== "month") {
     return { ok: false, error: "类型无效" };
   }

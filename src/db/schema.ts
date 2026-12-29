@@ -14,7 +14,10 @@ import {
 
 export const users = pgTable("users", {
   id: serial("id").primaryKey(),
-  email: text("email").notNull().unique(),
+  /** HMAC-SHA256(登录标识归一化值)，登录标识可以是邮箱/手机号/身份证号，不存明文 */
+  identifierHash: text("identifier_hash").notNull().unique(),
+  /** 脱敏后的登录标识，仅用于界面展示 */
+  identifierMasked: text("identifier_masked").notNull(),
   passwordHash: text("password_hash").notNull(),
   displayName: text("display_name"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -164,6 +167,87 @@ export const periodSummaries = pgTable(
   ]
 );
 
+export const familyMembers = pgTable("family_members", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id")
+    .notNull()
+    .unique()
+    .references(() => users.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  relation: text("relation").notNull().default("本人"),
+  /** 辈分：-2 祖辈 / -1 父辈 / 0 同辈 / 1 子辈 / 2 孙辈 */
+  generation: integer("generation").notNull().default(0),
+  /** 指标模块：pregnancy 孕期 / general 常规 */
+  module: text("module").notNull().default("general"),
+  /** owner 主账号 / member 家庭成员 */
+  role: text("role").notNull().default("member"),
+  pregnancyId: integer("pregnancy_id").references(() => pregnancies.id, {
+    onDelete: "set null",
+  }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const moduleGrants = pgTable(
+  "module_grants",
+  {
+    id: serial("id").primaryKey(),
+    targetMemberId: integer("target_member_id")
+      .notNull()
+      .references(() => familyMembers.id, { onDelete: "cascade" }),
+    granteeUserId: integer("grantee_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    module: text("module").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("module_grants_uq").on(t.targetMemberId, t.granteeUserId, t.module),
+    index("module_grants_target_idx").on(t.targetMemberId),
+  ]
+);
+
+export const generalRecords = pgTable(
+  "general_records",
+  {
+    id: serial("id").primaryKey(),
+    memberId: integer("member_id")
+      .notNull()
+      .references(() => familyMembers.id, { onDelete: "cascade" }),
+    date: date("date", { mode: "string" }).notNull(),
+    weightKg: real("weight_kg"),
+    bpSystolic: integer("bp_systolic"),
+    bpDiastolic: integer("bp_diastolic"),
+    glucoseFasting: real("glucose_fasting"),
+    glucosePostprandial: real("glucose_postprandial"),
+    heartRate: integer("heart_rate"),
+    temperatureC: real("temperature_c"),
+    spo2: integer("spo2"),
+    sleepHours: real("sleep_hours"),
+    sleepQuality: integer("sleep_quality"),
+    notes: text("notes"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("general_records_member_date_uq").on(t.memberId, t.date)]
+);
+
+export const medications = pgTable(
+  "medications",
+  {
+    id: serial("id").primaryKey(),
+    memberId: integer("member_id")
+      .notNull()
+      .references(() => familyMembers.id, { onDelete: "cascade" }),
+    date: date("date", { mode: "string" }).notNull(),
+    name: text("name").notNull(),
+    dose: text("dose"),
+    time: text("time"),
+    note: text("note"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("medications_member_date_idx").on(t.memberId, t.date)]
+);
+
 export type User = typeof users.$inferSelect;
 export type Pregnancy = typeof pregnancies.$inferSelect;
 export type DayRecord = typeof dayRecords.$inferSelect;
@@ -174,3 +258,7 @@ export type CheckupScheduleItem = typeof checkupSchedule.$inferSelect;
 export type CheckupStatus = typeof checkupStatuses.$inferSelect;
 export type Checkup = typeof checkups.$inferSelect;
 export type PeriodSummary = typeof periodSummaries.$inferSelect;
+export type FamilyMember = typeof familyMembers.$inferSelect;
+export type ModuleGrant = typeof moduleGrants.$inferSelect;
+export type GeneralRecord = typeof generalRecords.$inferSelect;
+export type Medication = typeof medications.$inferSelect;

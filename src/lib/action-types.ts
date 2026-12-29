@@ -36,4 +36,42 @@ export interface ProfileInput {
   prePregnancyWeightKg: number | null;
 }
 
+export interface GeneralMetricsInput {
+  weightKg: number | null;
+  bpSystolic: number | null;
+  bpDiastolic: number | null;
+  glucoseFasting: number | null;
+  glucosePostprandial: number | null;
+  heartRate: number | null;
+  temperatureC: number | null;
+  spo2: number | null;
+  sleepHours: number | null;
+  sleepQuality: number | null;
+  notes: string;
+}
+
+export interface MedicationInput {
+  name: string;
+  dose?: string;
+  time?: string;
+  note?: string;
+}
+
+export interface CreateMemberInput {
+  name: string;
+  relation: string;
+  generation: number;
+  module: "pregnancy" | "general";
+  identifier: string;
+  password: string;
+  lmpDate?: string;
+  nickname?: string;
+}
+
+export interface UpdateMemberInput {
+  name: string;
+  relation: string;
+  generation: number;
+}
+
 export type AuthFormState = { error?: string } | null;

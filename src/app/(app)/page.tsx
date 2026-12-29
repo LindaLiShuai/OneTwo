@@ -1,16 +1,31 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import { CalendarDays, ChevronRight, LineChart, ListChecks, NotebookPen } from "lucide-react";
+import {
+  CalendarDays,
+  ChevronRight,
+  LineChart,
+  ListChecks,
+  NotebookPen,
+  Pill,
+} from "lucide-react";
+import { FamilyOverviewCards } from "@/components/family/family-overview";
 import { DashboardSkeleton } from "@/components/skeletons";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
-import { getDashboardData } from "@/lib/agg";
-import { CHECKUP_STATUS_LABELS, MOOD_LABELS, SYMPTOM_LEVELS } from "@/lib/constants";
+import {
+  getDashboardData,
+  getFamilyOverviews,
+  getGeneralHomeData,
+  getMemberPregnancySafe,
+  type GeneralHomeData,
+} from "@/lib/agg";
+import { CHECKUP_STATUS_LABELS, MOOD_LABELS, SLEEP_QUALITY_LABELS, SYMPTOM_LEVELS } from "@/lib/constants";
 import { fmtFullCn, todayStr, weekdayCn } from "@/lib/dates";
 import { TRIMESTER_NAMES } from "@/lib/gestation";
-import { requireSession } from "@/lib/session";
+import { getFamilyMembers, requireView } from "@/lib/session";
 import { round1 } from "@/lib/utils";
+import type { FamilyMember, Pregnancy } from "@/db/schema";
 
 function statusVariant(status: string): "success" | "warning" | "secondary" | "outline" {
   if (status === "done") return "success";
@@ -26,31 +41,92 @@ function weekLabel(wStart: number, wEnd: number) {
 export default function DashboardPage() {
   return (
     <Suspense fallback={<DashboardSkeleton />}>
-      <DashboardContent />
+      <HomeContent />
     </Suspense>
   );
 }
 
-async function DashboardContent() {
-  const { user, pregnancy } = await requireSession();
+async function HomeContent() {
+  const ctx = await requireView();
   const today = todayStr();
-  const d = await getDashboardData(pregnancy, today);
-  const greeting = user.displayName ? `你好，${user.displayName}` : "你好";
+  const [members, overviews] = await Promise.all([
+    getFamilyMembers(),
+    getFamilyOverviews(ctx.member.id, ctx.target.id, today),
+  ]);
+  const greeting = ctx.user.displayName ? `你好，${ctx.user.displayName}` : "你好";
+  const target = ctx.target;
 
-  if (d.age.days < 0) {
+  const overview =
+    members.length > 1 ? <FamilyOverviewCards members={overviews} /> : null;
+  const viewingHint = !ctx.isSelf ? (
+    <p className="text-xs text-muted-foreground">
+      正在查看 <span className="font-medium text-foreground">{target.name}</span>（{target.relation}
+      ）的记录，可在顶部下拉或上方卡片切换
+    </p>
+  ) : null;
+
+  if (target.module === "general") {
     return (
       <div className="space-y-4">
-        <h1 className="text-xl font-semibold">{greeting}</h1>
+        <p className="text-sm text-muted-foreground">
+          {greeting}，今天是 {fmtFullCn(today)} {weekdayCn(today)}
+        </p>
+        {overview}
+        {viewingHint}
+        <GeneralHome member={target} today={today} />
+      </div>
+    );
+  }
+
+  const pregnancy = await getMemberPregnancySafe(target);
+  if (!pregnancy) {
+    return (
+      <div className="space-y-4">
+        <p className="text-sm text-muted-foreground">
+          {greeting}，今天是 {fmtFullCn(today)} {weekdayCn(today)}
+        </p>
+        {overview}
         <Card>
           <CardContent className="p-5 text-sm text-muted-foreground">
-            当前日期（{today}）早于末次月经日期（{pregnancy.lmpDate}），孕期尚未开始。请到
-            <Link href="/settings" className="mx-1 text-primary underline-offset-2 hover:underline">
-              设置
+            成员「{target.name}」使用孕期模块，但尚未建立孕期档案，请联系主账号在
+            <Link href="/family" className="mx-1 text-primary underline-offset-2 hover:underline">
+              家庭
             </Link>
-            检查档案。
+            中处理。
           </CardContent>
         </Card>
       </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-muted-foreground">
+        {greeting}，今天是 {fmtFullCn(today)} {weekdayCn(today)}
+      </p>
+      {overview}
+      {viewingHint}
+      <PregnancyHome pregnancy={pregnancy} today={today} />
+    </div>
+  );
+}
+
+/* ---------------------------- 孕期首页 ---------------------------- */
+
+async function PregnancyHome({ pregnancy, today }: { pregnancy: Pregnancy; today: string }) {
+  const d = await getDashboardData(pregnancy, today);
+
+  if (d.age.days < 0) {
+    return (
+      <Card>
+        <CardContent className="p-5 text-sm text-muted-foreground">
+          当前日期（{today}）早于末次月经日期（{pregnancy.lmpDate}），孕期尚未开始。请到
+          <Link href="/settings" className="mx-1 text-primary underline-offset-2 hover:underline">
+            设置
+          </Link>
+          检查档案。
+        </CardContent>
+      </Card>
     );
   }
 
@@ -66,11 +142,7 @@ async function DashboardContent() {
   const doneCount = md.schedule.filter((s) => s.status === "done").length;
 
   return (
-    <div className="space-y-4">
-      <p className="text-sm text-muted-foreground">
-        {greeting}，今天是 {fmtFullCn(today)} {weekdayCn(today)}
-      </p>
-
+    <>
       {/* 孕周大卡 */}
       <Card className="overflow-hidden border-primary/20 bg-gradient-to-br from-primary/10 via-card to-card">
         <CardContent className="p-5 sm:p-6">
@@ -325,6 +397,146 @@ async function DashboardContent() {
       <p className="text-center text-xs text-muted-foreground">
         本工具仅用于个人记录与回顾，所有提醒与参考范围不构成医疗建议；指标异常请及时咨询医生。
       </p>
-    </div>
+    </>
+  );
+}
+
+/* ---------------------------- 常规指标首页 ---------------------------- */
+
+async function GeneralHome({ member, today }: { member: FamilyMember; today: string }) {
+  const d: GeneralHomeData = await getGeneralHomeData(member.id, today);
+  const recordedToday = d.todayRecord != null || d.todayMeds.length > 0;
+
+  return (
+    <>
+      <Card className="overflow-hidden border-primary/20 bg-gradient-to-br from-primary/10 via-card to-card">
+        <CardContent className="p-5 sm:p-6">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <h1 className="text-3xl font-bold tracking-tight text-primary">常规指标</h1>
+              <p className="mt-1.5 text-sm text-muted-foreground">
+                {member.name} · {member.relation}
+              </p>
+            </div>
+            <div className="rounded-xl border border-border/60 bg-card/70 px-4 py-3 text-right shadow-xs">
+              <p className="text-xs text-muted-foreground">今日状态</p>
+              <p className="text-lg font-semibold">{recordedToday ? "已记录" : "未记录"}</p>
+              <p className="text-xs text-primary">
+                {d.todayMeds.length > 0 ? `今日用药 ${d.todayMeds.length} 次` : "七项指标 + 用药记录"}
+              </p>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <Link
+          href={`/day/${today}`}
+          className="group rounded-xl border border-primary/30 bg-card p-4 shadow-xs transition-colors hover:border-primary/60"
+        >
+          <NotebookPen className="size-5 text-primary" />
+          <div className="mt-2 font-medium">记录今天</div>
+          <div className="text-xs text-muted-foreground">
+            {recordedToday ? "今天已记录，点击补充" : "指标 · 用药"}
+          </div>
+        </Link>
+        <Link
+          href="/trends"
+          className="group rounded-xl border border-border bg-card p-4 shadow-xs transition-colors hover:border-primary/50"
+        >
+          <LineChart className="size-5 text-primary" />
+          <div className="mt-2 font-medium">趋势图</div>
+          <div className="text-xs text-muted-foreground">体重 · 血压 · 血糖 · 血氧</div>
+        </Link>
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle>近 7 天概览</CardTitle>
+            <CardDescription>按日期记录体重、血压、血糖等七项指标</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-2 gap-2 text-sm">
+              <div className="rounded-lg bg-muted/60 px-3 py-2">
+                <div className="text-xs text-muted-foreground">近 7 天记录</div>
+                <div className="font-medium">{d.recordedDays7} 天</div>
+              </div>
+              <div className="rounded-lg bg-muted/60 px-3 py-2">
+                <div className="text-xs text-muted-foreground">最近体重</div>
+                <div className="font-medium">
+                  {d.lastWeight ? `${d.lastWeight.value} kg` : "—"}
+                  {d.lastWeight && (
+                    <span className="ml-1.5 text-xs text-muted-foreground">{d.lastWeight.date}</span>
+                  )}
+                </div>
+              </div>
+              <div className="rounded-lg bg-muted/60 px-3 py-2">
+                <div className="text-xs text-muted-foreground">最近血压</div>
+                <div className="font-medium">
+                  {d.lastBp ? `${d.lastBp.sys}/${d.lastBp.dia} mmHg` : "—"}
+                  {d.lastBp && (
+                    <span className="ml-1.5 text-xs text-muted-foreground">{d.lastBp.date}</span>
+                  )}
+                </div>
+              </div>
+              <div className="rounded-lg bg-muted/60 px-3 py-2">
+                <div className="text-xs text-muted-foreground">累计记录 / 用药</div>
+                <div className="font-medium">
+                  {d.totalRecords} 天 / {d.totalMeds} 条
+                </div>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="flex-row items-center justify-between">
+            <div>
+              <CardTitle className="flex items-center gap-1.5">
+                <Pill className="size-4 text-primary" />
+                今日用药
+              </CardTitle>
+              <CardDescription>记录药品、剂量与服用时间</CardDescription>
+            </div>
+            <Link
+              href={`/day/${today}`}
+              className="inline-flex items-center text-sm text-primary hover:underline"
+            >
+              去记录 <ChevronRight className="size-4" />
+            </Link>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {d.todayMeds.length === 0 ? (
+              <p className="text-sm text-muted-foreground">今天还没有用药记录。</p>
+            ) : (
+              d.todayMeds.map((m) => (
+                <div
+                  key={m.id}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-border/70 px-3 py-2 text-sm"
+                >
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    {m.time && (
+                      <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+                        {m.time}
+                      </span>
+                    )}
+                    <span className="truncate font-medium">{m.name}</span>
+                    {m.dose && (
+                      <span className="truncate text-xs text-muted-foreground">{m.dose}</span>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      <p className="text-xs text-muted-foreground">
+        睡眠质量选项：{Object.entries(SLEEP_QUALITY_LABELS).map(([, l]) => l).join(" / ")}。
+        本工具仅用于记录与回顾，不构成医疗建议；指标异常请及时咨询医生。
+      </p>
+    </>
   );
 }

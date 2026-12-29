@@ -22,10 +22,12 @@ function ItemChip({
   item,
   onRemove,
   disabled,
+  readOnly = false,
 }: {
   item: MealItemView;
   onRemove: () => void;
   disabled: boolean;
+  readOnly?: boolean;
 }) {
   const flagLabel =
     item.safetyFlag !== "safe" ? SAFETY_FLAG_LABELS[item.safetyFlag]?.label : null;
@@ -44,15 +46,17 @@ function ItemChip({
         </span>
       )}
       {flagLabel && <span className="text-[10px] font-medium">{flagLabel}</span>}
-      <button
-        type="button"
-        aria-label={`移除${item.foodName}`}
-        disabled={disabled}
-        onClick={onRemove}
-        className="ml-0.5 cursor-pointer rounded-full p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
-      >
-        <X className="size-3" />
-      </button>
+      {!readOnly && (
+        <button
+          type="button"
+          aria-label={`移除${item.foodName}`}
+          disabled={disabled}
+          onClick={onRemove}
+          className="ml-0.5 cursor-pointer rounded-full p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
+        >
+          <X className="size-3" />
+        </button>
+      )}
     </span>
   );
 }
@@ -182,10 +186,12 @@ export function MealsEditor({
   date,
   meals,
   foods,
+  readOnly = false,
 }: {
   date: string;
   meals: MealView[];
   foods: Food[];
+  readOnly?: boolean;
 }) {
   const [openMeal, setOpenMeal] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
@@ -214,10 +220,12 @@ export function MealsEditor({
           <CardTitle>每日菜单</CardTitle>
           <CardDescription>点选食材自动带上安全标记与营养标签</CardDescription>
         </div>
-        <Button variant="outline" size="sm" disabled={pending} onClick={copyYesterday}>
-          <Copy className="size-3.5" />
-          复制昨日
-        </Button>
+        {!readOnly && (
+          <Button variant="outline" size="sm" disabled={pending} onClick={copyYesterday}>
+            <Copy className="size-3.5" />
+            复制昨日
+          </Button>
+        )}
       </CardHeader>
       <CardContent className="space-y-3">
         {MEAL_TYPES.map((mt) => {
@@ -234,14 +242,16 @@ export function MealsEditor({
                     {items.length > 0 ? `${items.length} 项` : "未记录"}
                   </span>
                 </div>
-                <Button
-                  size="sm"
-                  variant={open ? "secondary" : "outline"}
-                  onClick={() => setOpenMeal(open ? null : mt.key)}
-                >
-                  <Plus className="size-3.5" />
-                  {open ? "收起" : "添加"}
-                </Button>
+                {!readOnly && (
+                  <Button
+                    size="sm"
+                    variant={open ? "secondary" : "outline"}
+                    onClick={() => setOpenMeal(open ? null : mt.key)}
+                  >
+                    <Plus className="size-3.5" />
+                    {open ? "收起" : "添加"}
+                  </Button>
+                )}
               </div>
 
               {items.length > 0 && (
@@ -251,6 +261,7 @@ export function MealsEditor({
                       key={it.id}
                       item={it}
                       disabled={pending}
+                      readOnly={readOnly}
                       onRemove={() => remove(it.id)}
                     />
                   ))}
@@ -276,7 +287,7 @@ export function MealsEditor({
                 </ul>
               )}
 
-              {open && (
+              {open && !readOnly && (
                 <FoodPicker
                   date={date}
                   mealType={mt.key}

@@ -7,12 +7,15 @@ import { DaySkeleton } from "@/components/skeletons";
 import { Badge } from "@/components/ui/badge";
 import { CheckupSection } from "@/components/checkup-section";
 import { DayMetricsForm, type DayMetricsStrings } from "@/components/day-metrics-form";
+import { GeneralMetricsForm, type GeneralMetricsStrings } from "@/components/general-metrics-form";
 import { MealsEditor } from "@/components/meals-editor";
+import { MedicationsEditor } from "@/components/medications-editor";
 import { NoteEditor } from "@/components/note-editor";
-import { getDayData, getFoods } from "@/lib/agg";
+import { getDayData, getFoods, getGeneralDayData, getMemberPregnancySafe } from "@/lib/agg";
 import { addDays, fmtFullCn, isValidDateStr, todayStr, weekdayCn } from "@/lib/dates";
 import { gestAgeAt, monthOfDate } from "@/lib/gestation";
-import { requireSession } from "@/lib/session";
+import { canWrite, requireView, type ViewContext } from "@/lib/session";
+import { Card, CardContent } from "@/components/ui/card";
 
 export async function generateMetadata({
   params,
@@ -38,16 +41,51 @@ async function DayContent({ params }: { params: Promise<{ date: string }> }) {
   const { date } = await params;
   if (!isValidDateStr(date)) notFound();
 
-  const { pregnancy } = await requireSession();
+  const ctx = await requireView();
   const today = todayStr();
+  const target = ctx.target;
+
+  if (target.module === "general") {
+    return <GeneralDay ctx={ctx} date={date} today={today} />;
+  }
+
+  const pregnancy = await getMemberPregnancySafe(target);
+  if (!pregnancy) {
+    return (
+      <div className="space-y-4">
+        <DateHeader date={date} today={today} />
+        <Card>
+          <CardContent className="p-5 text-sm text-muted-foreground">
+            成员「{target.name}」尚未建立孕期档案，无法记录。请联系主账号在
+            <Link href="/family" className="mx-1 text-primary underline-offset-2 hover:underline">
+              家庭
+            </Link>
+            中处理。
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
   const lmp = pregnancy.lmpDate;
   const age = gestAgeAt(lmp, date);
   const week = Math.max(0, age.week);
   const month = monthOfDate(lmp, date);
 
-  const [{ record, meals, checkups }, foods] = await Promise.all([
+  const [
+    { record, meals, checkups },
+    foods,
+    canMetrics,
+    canNotes,
+    canMeals,
+    canCheckups,
+  ] = await Promise.all([
     getDayData(pregnancy.id, date),
     getFoods(),
+    canWrite(ctx, target, "day_metrics"),
+    canWrite(ctx, target, "day_notes"),
+    canWrite(ctx, target, "meals"),
+    canWrite(ctx, target, "checkups_record"),
   ]);
 
   const initial: DayMetricsStrings = {
@@ -82,6 +120,7 @@ async function DayContent({ params }: { params: Promise<{ date: string }> }) {
           </h1>
           <div className="mt-1.5 flex flex-wrap items-center justify-center gap-1.5">
             <Badge variant="accent">{age.label}</Badge>
+            {!ctx.isSelf && <Badge variant="secondary">{target.name}</Badge>}
             {age.days >= 0 && (
               <>
                 <Link href={`/week/${week}`}>
@@ -114,6 +153,12 @@ async function DayContent({ params }: { params: Promise<{ date: string }> }) {
         </Link>
       </div>
 
+      {!ctx.isSelf && (
+        <p className="text-center text-xs text-muted-foreground">
+          正在查看 {target.name}（{target.relation}）的记录
+        </p>
+      )}
+
       {age.days < 0 && (
         <p className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning-foreground">
           该日期早于末次月经第一天（{lmp}），孕周显示为孕前。
@@ -123,13 +168,126 @@ async function DayContent({ params }: { params: Promise<{ date: string }> }) {
       {/* key: 切换日期时重新挂载表单，避免沿用上一天的本地状态误写到当前日期 */}
       <div key={date} className="grid items-start gap-4 lg:grid-cols-2">
         <div className="space-y-4">
-          <DayMetricsForm date={date} initial={initial} />
-          <NoteEditor date={date} initial={record?.notes ?? ""} />
+          <DayMetricsForm date={date} initial={initial} readOnly={!canMetrics} />
+          <NoteEditor date={date} initial={record?.notes ?? ""} readOnly={!canNotes} />
         </div>
         <div className="space-y-4">
-          <MealsEditor date={date} meals={meals} foods={foods} />
-          <CheckupSection date={date} checkups={checkups} />
+          <MealsEditor date={date} meals={meals} foods={foods} readOnly={!canMeals} />
+          <CheckupSection date={date} checkups={checkups} readOnly={!canCheckups} />
         </div>
+      </div>
+
+      <p className="text-center text-xs text-muted-foreground">
+        数据仅用于个人记录与回顾，不构成医疗建议。
+      </p>
+    </div>
+  );
+}
+
+function DateHeader({ date, today }: { date: string; today: string }) {
+  return (
+    <div className="flex items-center justify-between gap-2">
+      <Link href={`/day/${addDays(date, -1)}`} className={navLinkClass}>
+        <ChevronLeft className="size-3.5" />
+        前一天
+      </Link>
+      <div className="text-center">
+        <h1 className="text-xl font-semibold">
+          {fmtFullCn(date)}{" "}
+          <span className="font-normal text-muted-foreground">{weekdayCn(date)}</span>
+        </h1>
+        <div className="mt-1.5 flex items-center justify-center gap-1.5">
+          {date === today ? (
+            <Badge>今天</Badge>
+          ) : (
+            <Link
+              href={`/day/${today}`}
+              className="text-xs text-primary underline-offset-2 hover:underline"
+            >
+              回到今天
+            </Link>
+          )}
+        </div>
+      </div>
+      <Link href={`/day/${addDays(date, 1)}`} className={navLinkClass}>
+        后一天
+        <ChevronRight className="size-3.5" />
+      </Link>
+    </div>
+  );
+}
+
+async function GeneralDay({
+  ctx,
+  date,
+  today,
+}: {
+  ctx: ViewContext;
+  date: string;
+  today: string;
+}) {
+  const target = ctx.target;
+  const [{ record, medications }, canMetrics, canMeds] = await Promise.all([
+    getGeneralDayData(target.id, date),
+    canWrite(ctx, target, "general_metrics"),
+    canWrite(ctx, target, "medications"),
+  ]);
+
+  const initial: GeneralMetricsStrings = {
+    weightKg: record?.weightKg?.toString() ?? "",
+    bpSystolic: record?.bpSystolic?.toString() ?? "",
+    bpDiastolic: record?.bpDiastolic?.toString() ?? "",
+    glucoseFasting: record?.glucoseFasting?.toString() ?? "",
+    glucosePostprandial: record?.glucosePostprandial?.toString() ?? "",
+    heartRate: record?.heartRate?.toString() ?? "",
+    temperatureC: record?.temperatureC?.toString() ?? "",
+    spo2: record?.spo2?.toString() ?? "",
+    sleepHours: record?.sleepHours?.toString() ?? "",
+    sleepQuality: record?.sleepQuality?.toString() ?? "",
+    notes: record?.notes ?? "",
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between gap-2">
+        <Link href={`/day/${addDays(date, -1)}`} className={navLinkClass}>
+          <ChevronLeft className="size-3.5" />
+          前一天
+        </Link>
+        <div className="text-center">
+          <h1 className="text-xl font-semibold">
+            {fmtFullCn(date)}{" "}
+            <span className="font-normal text-muted-foreground">{weekdayCn(date)}</span>
+          </h1>
+          <div className="mt-1.5 flex flex-wrap items-center justify-center gap-1.5">
+            <Badge variant="secondary">常规指标 · {target.name}</Badge>
+            {date === today ? (
+              <Badge>今天</Badge>
+            ) : (
+              <Link
+                href={`/day/${today}`}
+                className="ml-1 text-xs text-primary underline-offset-2 hover:underline"
+              >
+                回到今天
+              </Link>
+            )}
+          </div>
+        </div>
+        <Link href={`/day/${addDays(date, 1)}`} className={navLinkClass}>
+          后一天
+          <ChevronRight className="size-3.5" />
+        </Link>
+      </div>
+
+      {!ctx.isSelf && (
+        <p className="text-center text-xs text-muted-foreground">
+          正在查看 {target.name}（{target.relation}）的记录
+        </p>
+      )}
+
+      <div key={date} className="grid items-start gap-4 lg:grid-cols-2">
+        <GeneralMetricsForm date={date} initial={initial} readOnly={!canMetrics} />
+        <MedicationsEditor date={date} medications={medications} readOnly={!canMeds} />
       </div>
 
       <p className="text-center text-xs text-muted-foreground">

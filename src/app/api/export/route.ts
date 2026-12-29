@@ -1,19 +1,20 @@
-import { buildExport } from "@/lib/agg";
+import { buildFamilyExport } from "@/lib/agg";
 import { todayStr } from "@/lib/dates";
-import { getActivePregnancy, getSessionUser } from "@/lib/session";
+import { getMemberByUserId, getSessionUser } from "@/lib/session";
 
 export async function GET() {
   const user = await getSessionUser();
   if (!user) return Response.json({ error: "未登录" }, { status: 401 });
+  const member = await getMemberByUserId(user.id);
+  if (!member || member.role !== "owner") {
+    return Response.json({ error: "仅主账号可以导出全家数据" }, { status: 403 });
+  }
 
-  const pregnancy = await getActivePregnancy(user.id);
-  if (!pregnancy) return Response.json({ error: "尚未创建孕期档案" }, { status: 404 });
-
-  const data = await buildExport(pregnancy, user.email);
+  const data = await buildFamilyExport();
   return new Response(JSON.stringify(data, null, 2), {
     headers: {
       "Content-Type": "application/json; charset=utf-8",
-      "Content-Disposition": `attachment; filename="pregnancy-export-${todayStr()}.json"`,
+      "Content-Disposition": `attachment; filename="family-export-${todayStr()}.json"`,
       "Cache-Control": "no-store",
     },
   });

@@ -3,25 +3,27 @@
 import { useActionState, useState } from "react";
 import { loginAction, setupAction } from "@/actions/auth";
 import { Button } from "@/components/ui/button";
-import { Input, Label } from "@/components/ui/field";
+import { Input, Label, Select } from "@/components/ui/field";
 import { addDays, isValidDateStr } from "@/lib/dates";
 import { calcEdd, gestAgeAt } from "@/lib/gestation";
+import { IDENTIFIER_HINT } from "@/lib/identifier";
 
 export function LoginForm() {
   const [state, action, pending] = useActionState(loginAction, null);
-  const [email, setEmail] = useState("");
+  const [identifier, setIdentifier] = useState("");
   return (
     <form action={action} className="space-y-4">
       <div className="space-y-1.5">
-        <Label htmlFor="email">邮箱</Label>
+        <Label htmlFor="identifier">登录账号</Label>
         <Input
-          id="email"
-          name="email"
-          type="email"
+          id="identifier"
+          name="identifier"
+          type="text"
           required
-          autoComplete="email"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
+          autoComplete="username"
+          placeholder="手机号 / 身份证号 / 邮箱"
+          value={identifier}
+          onChange={(e) => setIdentifier(e.target.value)}
         />
       </div>
       <div className="space-y-1.5">
@@ -38,8 +40,10 @@ export function LoginForm() {
 
 export function SetupForm({ today }: { today: string }) {
   const [state, action, pending] = useActionState(setupAction, null);
-  const [email, setEmail] = useState("");
+  const [identifier, setIdentifier] = useState("");
   const [displayName, setDisplayName] = useState("");
+  const [memberName, setMemberName] = useState("");
+  const [module, setModule] = useState<"pregnancy" | "general">("pregnancy");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [nickname, setNickname] = useState("");
@@ -74,15 +78,16 @@ export function SetupForm({ today }: { today: string }) {
     >
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-1.5">
-          <Label htmlFor="email">邮箱</Label>
+          <Label htmlFor="identifier">登录账号（{IDENTIFIER_HINT}）</Label>
           <Input
-            id="email"
-            name="email"
-            type="email"
+            id="identifier"
+            name="identifier"
+            type="text"
             required
-            autoComplete="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            autoComplete="username"
+            placeholder="手机号 / 身份证号 / 邮箱"
+            value={identifier}
+            onChange={(e) => setIdentifier(e.target.value)}
           />
         </div>
         <div className="space-y-1.5">
@@ -95,6 +100,29 @@ export function SetupForm({ today }: { today: string }) {
             value={displayName}
             onChange={(e) => setDisplayName(e.target.value)}
           />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="memberName">在家族中的称呼（默认同上方）</Label>
+          <Input
+            id="memberName"
+            name="memberName"
+            maxLength={20}
+            placeholder="例如：妈妈 / 我"
+            value={memberName}
+            onChange={(e) => setMemberName(e.target.value)}
+          />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="module">使用的模块</Label>
+          <Select
+            id="module"
+            name="module"
+            value={module}
+            onChange={(e) => setModule(e.target.value === "general" ? "general" : "pregnancy")}
+          >
+            <option value="pregnancy">孕期手记（准妈妈）</option>
+            <option value="general">常规指标（体重、血压、血糖、用药等）</option>
+          </Select>
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="password">密码（至少 8 位）</Label>
@@ -124,67 +152,69 @@ export function SetupForm({ today }: { today: string }) {
         </div>
       </div>
 
-      <div className="rounded-lg border border-border bg-muted/40 p-3">
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div className="space-y-1.5">
-            <Label htmlFor="lmpDate">末次月经第一天</Label>
+      {module === "pregnancy" && (
+        <div className="rounded-lg border border-border bg-muted/40 p-3">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="lmpDate">末次月经第一天</Label>
+              <Input
+                id="lmpDate"
+                name="lmpDate"
+                type="date"
+                max={today}
+                value={lmp}
+                onChange={(e) => setLmp(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="eddDate">或填写预产期（自动反推）</Label>
+              <Input
+                id="eddDate"
+                name="eddDate"
+                type="date"
+                value={eddInput}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setEddInput(v);
+                  if (isValidDateStr(v)) setLmp(addDays(v, -280));
+                }}
+              />
+            </div>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-3 text-sm">
+            <Label htmlFor="nickname">宝宝小名（可选）</Label>
             <Input
-              id="lmpDate"
-              name="lmpDate"
-              type="date"
-              max={today}
-              value={lmp}
-              onChange={(e) => setLmp(e.target.value)}
+              id="nickname"
+              name="nickname"
+              maxLength={20}
+              placeholder="宝宝"
+              className="h-8 w-36"
+              value={nickname}
+              onChange={(e) => setNickname(e.target.value)}
             />
           </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="eddDate">或填写预产期（自动反推）</Label>
-            <Input
-              id="eddDate"
-              name="eddDate"
-              type="date"
-              value={eddInput}
-              onChange={(e) => {
-                const v = e.target.value;
-                setEddInput(v);
-                if (isValidDateStr(v)) setLmp(addDays(v, -280));
-              }}
-            />
-          </div>
-        </div>
-        <div className="mt-3 flex flex-wrap items-center gap-3 text-sm">
-          <Label htmlFor="nickname">宝宝小名（可选）</Label>
-          <Input
-            id="nickname"
-            name="nickname"
-            maxLength={20}
-            placeholder="宝宝"
-            className="h-8 w-36"
-            value={nickname}
-            onChange={(e) => setNickname(e.target.value)}
-          />
-        </div>
-        {preview && (
-          <p className="mt-3 text-sm text-primary">
-            预产期 {preview.edd} · 今天是{preview.age.label}
-            {preview.age.days >= 0 && preview.age.days <= 280 && (
-              <span className="text-muted-foreground">
-                （已走过 {Math.round((preview.age.days / 280) * 100)}%）
-              </span>
-            )}
+          {preview && (
+            <p className="mt-3 text-sm text-primary">
+              预产期 {preview.edd} · 今天是{preview.age.label}
+              {preview.age.days >= 0 && preview.age.days <= 280 && (
+                <span className="text-muted-foreground">
+                  （已走过 {Math.round((preview.age.days / 280) * 100)}%）
+                </span>
+              )}
+            </p>
+          )}
+          <p className="mt-2 text-xs text-muted-foreground">
+            孕期所有周、月的划分都由末次月经日期推算（足月 40 周 = 280 天），之后可在「设置」中修改。
           </p>
-        )}
-        <p className="mt-2 text-xs text-muted-foreground">
-          孕期所有周、月的划分都由末次月经日期推算（足月 40 周 = 280 天），之后可在「设置」中修改。
-        </p>
-      </div>
+        </div>
+      )}
 
       {error && <p className="text-sm text-destructive">{error}</p>}
       <Button type="submit" className="w-full" disabled={pending}>
-        {pending ? "正在创建…" : "创建账号并开始"}
+        {pending ? "正在创建…" : "创建主账号并开始"}
       </Button>
       <p className="text-center text-xs text-muted-foreground">
-        首次使用需创建账号；之后其他设备可直接用该账号登录。
+        主账号创建后可登录，并在「家庭」中为家人创建成员账号、分配模块与代记权限。
       </p>
     </form>
   );

@@ -6,6 +6,7 @@ import { getDb } from "@/db";
 import { users } from "@/db/schema";
 import { AuthShell } from "@/components/auth-shell";
 import { LoginForm } from "@/components/auth-forms";
+import { getSessionUser } from "@/lib/session";
 
 export const metadata: Metadata = { title: "登录" };
 
@@ -25,6 +26,8 @@ export default function LoginPage() {
 
 async function LoginGate() {
   await connection();
+  // 已登录（且账号仍存在）直接回首页；账号被移除后残留的失效令牌继续展示登录表单
+  if (await getSessionUser()) redirect("/");
   const existing = await getDb().select({ id: users.id }).from(users).limit(1);
   if (existing.length === 0) redirect("/setup");
   return (

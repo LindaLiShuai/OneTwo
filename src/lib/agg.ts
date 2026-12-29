@@ -1,8 +1,17 @@
 import { and, asc, desc, eq, gte, inArray, isNotNull, lt, lte } from "drizzle-orm";
 import { getDb } from "@/db";
 import * as t from "@/db/schema";
-import type { Checkup, CheckupScheduleItem, DayRecord, Food, Pregnancy } from "@/db/schema";
-import { eachDay } from "./dates";
+import type {
+  Checkup,
+  CheckupScheduleItem,
+  DayRecord,
+  FamilyMember,
+  Food,
+  GeneralRecord,
+  Medication,
+  Pregnancy,
+} from "@/db/schema";
+import { addDays, eachDay } from "./dates";
 import {
   MAX_WEEK,
   calcEdd,
@@ -695,7 +704,7 @@ export async function getTrendsData(pregnancy: Pregnancy): Promise<TrendsData> {
 
 /* ---------------------------- 导出 ---------------------------- */
 
-export async function buildExport(pregnancy: Pregnancy, email: string) {
+export async function exportPregnancy(pregnancy: Pregnancy) {
   const db = getDb();
   const records = await db
     .select()
@@ -729,8 +738,6 @@ export async function buildExport(pregnancy: Pregnancy, email: string) {
   ]);
 
   return {
-    exportedAt: new Date().toISOString(),
-    account: { email },
     pregnancy: {
       nickname: pregnancy.nickname,
       lmpDate: pregnancy.lmpDate,
@@ -781,4 +788,366 @@ export async function buildExport(pregnancy: Pregnancy, email: string) {
       updatedAt: s.updatedAt,
     })),
   };
+}
+
+/* ---------------------------- 常规模块：指标与用药 ---------------------------- */
+
+export function hasGeneralContent(r: GeneralRecord): boolean {
+  return (
+    r.weightKg != null ||
+    r.bpSystolic != null ||
+    r.bpDiastolic != null ||
+    r.glucoseFasting != null ||
+    r.glucosePostprandial != null ||
+    r.heartRate != null ||
+    r.temperatureC != null ||
+    r.spo2 != null ||
+    r.sleepHours != null ||
+    r.sleepQuality != null ||
+    (r.notes ?? "").trim() !== ""
+  );
+}
+
+export async function getGeneralDayData(memberId: number, date: string) {
+  const db = getDb();
+  const [record] = await db
+    .select()
+    .from(t.generalRecords)
+    .where(and(eq(t.generalRecords.memberId, memberId), eq(t.generalRecords.date, date)))
+    .limit(1);
+  const meds = await db
+    .select()
+    .from(t.medications)
+    .where(and(eq(t.medications.memberId, memberId), eq(t.medications.date, date)))
+    .orderBy(asc(t.medications.time), asc(t.medications.id));
+  return { record: record ?? null, medications: meds as Medication[] };
+}
+
+export interface GeneralTrendsData {
+  weightPoints: { date: string; value: number }[];
+  bpPoints: { date: string; sys: number; dia: number }[];
+  glucosePoints: { date: string; fasting: number | null; post: number | null }[];
+  heartRatePoints: { date: string; value: number }[];
+  temperaturePoints: { date: string; value: number }[];
+  spo2Points: { date: string; value: number }[];
+  sleepPoints: { date: string; hours: number | null; quality: number | null }[];
+}
+
+export async function getGeneralTrendsData(memberId: number): Promise<GeneralTrendsData> {
+  const rows = await getDb()
+    .select()
+    .from(t.generalRecords)
+    .where(eq(t.generalRecords.memberId, memberId))
+    .orderBy(asc(t.generalRecords.date));
+  const out: GeneralTrendsData = {
+    weightPoints: [],
+    bpPoints: [],
+    glucosePoints: [],
+    heartRatePoints: [],
+    temperaturePoints: [],
+    spo2Points: [],
+    sleepPoints: [],
+  };
+  for (const r of rows) {
+    if (r.weightKg != null) out.weightPoints.push({ date: r.date, value: r.weightKg });
+    if (r.bpSystolic != null && r.bpDiastolic != null) {
+      out.bpPoints.push({ date: r.date, sys: r.bpSystolic, dia: r.bpDiastolic });
+    }
+    if (r.glucoseFasting != null || r.glucosePostprandial != null) {
+      out.glucosePoints.push({
+        date: r.date,
+        fasting: r.glucoseFasting ?? null,
+        post: r.glucosePostprandial ?? null,
+      });
+    }
+    if (r.heartRate != null) out.heartRatePoints.push({ date: r.date, value: r.heartRate });
+    if (r.temperatureC != null) out.temperaturePoints.push({ date: r.date, value: r.temperatureC });
+    if (r.spo2 != null) out.spo2Points.push({ date: r.date, value: r.spo2 });
+    if (r.sleepHours != null || r.sleepQuality != null) {
+      out.sleepPoints.push({
+        date: r.date,
+        hours: r.sleepHours ?? null,
+        quality: r.sleepQuality ?? null,
+      });
+    }
+  }
+  return out;
+}
+
+export interface GeneralHomeData {
+  todayRecord: GeneralRecord | null;
+  todayMeds: Medication[];
+  recordedDays7: number;
+  lastWeight: { date: string; value: number } | null;
+  lastBp: { date: string; sys: number; dia: number } | null;
+  totalRecords: number;
+  totalMeds: number;
+}
+
+export async function getGeneralHomeData(
+  memberId: number,
+  today: string
+): Promise<GeneralHomeData> {
+  const db = getDb();
+  const weekStart = addDays(today, -6);
+  const [recordRows, meds, medsToday] = await Promise.all([
+    db
+      .select()
+      .from(t.generalRecords)
+      .where(eq(t.generalRecords.memberId, memberId))
+      .orderBy(asc(t.generalRecords.date)),
+    db
+      .select({ id: t.medications.id })
+      .from(t.medications)
+      .where(eq(t.medications.memberId, memberId)),
+    db
+      .select()
+      .from(t.medications)
+      .where(and(eq(t.medications.memberId, memberId), eq(t.medications.date, today)))
+      .orderBy(asc(t.medications.time), asc(t.medications.id)),
+  ]);
+  const contentRows = recordRows.filter(hasGeneralContent);
+  const todayRecord = contentRows.find((r) => r.date === today) ?? null;
+  let lastWeight: GeneralHomeData["lastWeight"] = null;
+  let lastBp: GeneralHomeData["lastBp"] = null;
+  for (const r of contentRows) {
+    if (r.weightKg != null) lastWeight = { date: r.date, value: r.weightKg };
+    if (r.bpSystolic != null && r.bpDiastolic != null) {
+      lastBp = { date: r.date, sys: r.bpSystolic, dia: r.bpDiastolic };
+    }
+  }
+  return {
+    todayRecord,
+    todayMeds: medsToday as Medication[],
+    recordedDays7: contentRows.filter((r) => r.date >= weekStart && r.date <= today).length,
+    lastWeight,
+    lastBp,
+    totalRecords: contentRows.length,
+    totalMeds: meds.length,
+  };
+}
+
+/* ---------------------------- 家庭总览与授权视图 ---------------------------- */
+
+export interface FamilyMemberView {
+  id: number;
+  userId: number;
+  name: string;
+  relation: string;
+  generation: number;
+  module: string;
+  role: string;
+  identifierMasked: string;
+  /** 权限项 key → 被授权代记的家庭成员 userId 列表 */
+  grants: Record<string, number[]>;
+}
+
+export async function getMemberPregnancySafe(
+  member: FamilyMember
+): Promise<Pregnancy | null> {
+  const db = getDb();
+  if (member.module !== "pregnancy") return null;
+  if (member.pregnancyId) {
+    const [p] = await db
+      .select()
+      .from(t.pregnancies)
+      .where(eq(t.pregnancies.id, member.pregnancyId))
+      .limit(1);
+    if (p) return p;
+  }
+  const [fallback] = await db
+    .select()
+    .from(t.pregnancies)
+    .where(eq(t.pregnancies.userId, member.userId))
+    .orderBy(asc(t.pregnancies.id))
+    .limit(1);
+  return fallback ?? null;
+}
+
+export async function getFamilyMembersWithGrants(): Promise<FamilyMemberView[]> {
+  const db = getDb();
+  const [members, grantRows, userRows] = await Promise.all([
+    db.select().from(t.familyMembers).orderBy(asc(t.familyMembers.id)),
+    db.select().from(t.moduleGrants),
+    db.select({ id: t.users.id, masked: t.users.identifierMasked }).from(t.users),
+  ]);
+  const maskedByUser = new Map(userRows.map((u) => [u.id, u.masked]));
+  const grantsByTarget = new Map<number, Record<string, number[]>>();
+  for (const g of grantRows) {
+    const rec = grantsByTarget.get(g.targetMemberId) ?? {};
+    (rec[g.module] ??= []).push(g.granteeUserId);
+    grantsByTarget.set(g.targetMemberId, rec);
+  }
+  return members.map((m) => ({
+    id: m.id,
+    userId: m.userId,
+    name: m.name,
+    relation: m.relation,
+    generation: m.generation,
+    module: m.module,
+    role: m.role,
+    identifierMasked: maskedByUser.get(m.userId) ?? "",
+    grants: grantsByTarget.get(m.id) ?? {},
+  }));
+}
+
+export interface FamilyMemberOverview {
+  id: number;
+  userId: number;
+  name: string;
+  relation: string;
+  generation: number;
+  module: string;
+  role: string;
+  isSelf: boolean;
+  isTarget: boolean;
+  todayRecorded: boolean;
+  todayLine: string;
+  subtitle: string;
+}
+
+export async function getFamilyOverviews(
+  viewerMemberId: number,
+  targetId: number,
+  today: string
+): Promise<FamilyMemberOverview[]> {
+  const db = getDb();
+  const [members, pregnancies, todayDayRecords, todayGeneral, todayMeds] = await Promise.all([
+    db.select().from(t.familyMembers).orderBy(asc(t.familyMembers.id)),
+    db.select().from(t.pregnancies),
+    db
+      .select({ pregnancyId: t.dayRecords.pregnancyId })
+      .from(t.dayRecords)
+      .where(eq(t.dayRecords.date, today)),
+    db.select().from(t.generalRecords).where(eq(t.generalRecords.date, today)),
+    db.select().from(t.medications).where(eq(t.medications.date, today)),
+  ]);
+  const pregById = new Map(pregnancies.map((p) => [p.id, p]));
+  const pregByUser = new Map<number, Pregnancy>();
+  for (const p of pregnancies) if (!pregByUser.has(p.userId)) pregByUser.set(p.userId, p);
+  const recordedPreg = new Set(todayDayRecords.map((r) => r.pregnancyId));
+  const generalByMember = new Map(todayGeneral.map((r) => [r.memberId, r]));
+  const medCountByMember = new Map<number, number>();
+  for (const m of todayMeds) {
+    medCountByMember.set(m.memberId, (medCountByMember.get(m.memberId) ?? 0) + 1);
+  }
+
+  return members.map((m) => {
+    let subtitle = "常规指标";
+    let todayLine = "今日未记录";
+    let todayRecorded = false;
+    if (m.module === "pregnancy") {
+      const p = (m.pregnancyId ? pregById.get(m.pregnancyId) : undefined) ?? pregByUser.get(m.userId) ?? null;
+      if (!p) {
+        subtitle = "未建立孕期档案";
+        todayLine = "尚未建立孕期档案";
+      } else {
+        const age = gestAgeAt(p.lmpDate, today);
+        subtitle = age.label;
+        todayRecorded = recordedPreg.has(p.id);
+        todayLine = todayRecorded ? "今日已记录" : "今日未记录";
+      }
+    } else {
+      const rec = generalByMember.get(m.id);
+      const medCount = medCountByMember.get(m.id) ?? 0;
+      todayRecorded = (rec ? hasGeneralContent(rec) : false) || medCount > 0;
+      if (medCount > 0) todayLine = `今日用药 ${medCount} 次`;
+      else if (todayRecorded) todayLine = "今日已记录指标";
+    }
+    return {
+      id: m.id,
+      userId: m.userId,
+      name: m.name,
+      relation: m.relation,
+      generation: m.generation,
+      module: m.module,
+      role: m.role,
+      isSelf: m.id === viewerMemberId,
+      isTarget: m.id === targetId,
+      todayRecorded,
+      todayLine,
+      subtitle,
+    };
+  });
+}
+
+/* ---------------------------- 全家数据导出 ---------------------------- */
+
+export async function buildFamilyExport() {
+  const db = getDb();
+  const [members, userRows] = await Promise.all([
+    db.select().from(t.familyMembers).orderBy(asc(t.familyMembers.id)),
+    db
+      .select({
+        id: t.users.id,
+        masked: t.users.identifierMasked,
+        displayName: t.users.displayName,
+      })
+      .from(t.users),
+  ]);
+  const userMap = new Map(userRows.map((u) => [u.id, u]));
+  const out: Record<string, unknown>[] = [];
+  for (const m of members) {
+    const u = userMap.get(m.userId);
+    const base = {
+      id: m.id,
+      name: m.name,
+      relation: m.relation,
+      generation: m.generation,
+      module: m.module,
+      role: m.role,
+      account: {
+        identifierMasked: u?.masked ?? "",
+        displayName: u?.displayName ?? "",
+      },
+    };
+    if (m.module === "pregnancy") {
+      const p = await getMemberPregnancySafe(m);
+      if (p) {
+        out.push({ ...base, ...(await exportPregnancy(p)) });
+      } else {
+        out.push({ ...base, pregnancy: null, days: [], checkups: [], checkupStatuses: [], summaries: [] });
+      }
+    } else {
+      const [records, meds] = await Promise.all([
+        db
+          .select()
+          .from(t.generalRecords)
+          .where(eq(t.generalRecords.memberId, m.id))
+          .orderBy(asc(t.generalRecords.date)),
+        db
+          .select()
+          .from(t.medications)
+          .where(eq(t.medications.memberId, m.id))
+          .orderBy(asc(t.medications.date), asc(t.medications.id)),
+      ]);
+      out.push({
+        ...base,
+        general: {
+          records: records.map((r) => ({
+            date: r.date,
+            weightKg: r.weightKg,
+            bpSystolic: r.bpSystolic,
+            bpDiastolic: r.bpDiastolic,
+            glucoseFasting: r.glucoseFasting,
+            glucosePostprandial: r.glucosePostprandial,
+            heartRate: r.heartRate,
+            temperatureC: r.temperatureC,
+            spo2: r.spo2,
+            sleepHours: r.sleepHours,
+            sleepQuality: r.sleepQuality,
+            notes: r.notes,
+          })),
+          medications: meds.map((x) => ({
+            date: x.date,
+            name: x.name,
+            dose: x.dose,
+            time: x.time,
+            note: x.note,
+          })),
+        },
+      });
+    }
+  }
+  return { exportedAt: new Date().toISOString(), members: out };
 }

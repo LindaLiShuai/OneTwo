@@ -9,7 +9,15 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input, Label, Textarea } from "@/components/ui/field";
 import type { Checkup } from "@/db/schema";
 
-export function CheckupSection({ date, checkups }: { date: string; checkups: Checkup[] }) {
+export function CheckupSection({
+  date,
+  checkups,
+  readOnly = false,
+}: {
+  date: string;
+  checkups: Checkup[];
+  readOnly?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [results, setResults] = useState("");
@@ -50,10 +58,12 @@ export function CheckupSection({ date, checkups }: { date: string; checkups: Che
           <CardTitle>产检记录</CardTitle>
           <CardDescription>当天产检项目的关键结果与医生叮嘱</CardDescription>
         </div>
-        <Button size="sm" variant={open ? "secondary" : "outline"} onClick={() => setOpen(!open)}>
-          <Plus className="size-3.5" />
-          {open ? "收起" : "添加"}
-        </Button>
+        {!readOnly && (
+          <Button size="sm" variant={open ? "secondary" : "outline"} onClick={() => setOpen(!open)}>
+            <Plus className="size-3.5" />
+            {open ? "收起" : "添加"}
+          </Button>
+        )}
       </CardHeader>
       <CardContent className="space-y-3">
         {checkups.length === 0 && !open && (
@@ -64,15 +74,17 @@ export function CheckupSection({ date, checkups }: { date: string; checkups: Che
           <div key={c.id} className="rounded-lg border border-border/70 p-3">
             <div className="flex items-start justify-between gap-2">
               <div className="text-sm font-medium">{c.title}</div>
-              <button
-                type="button"
-                aria-label="删除产检记录"
-                disabled={pending}
-                onClick={() => handleDelete(c.id)}
-                className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-muted hover:text-destructive disabled:opacity-40"
-              >
-                <Trash2 className="size-3.5" />
-              </button>
+              {!readOnly && (
+                <button
+                  type="button"
+                  aria-label="删除产检记录"
+                  disabled={pending}
+                  onClick={() => handleDelete(c.id)}
+                  className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-muted hover:text-destructive disabled:opacity-40"
+                >
+                  <Trash2 className="size-3.5" />
+                </button>
+              )}
             </div>
             {c.results && (
               <p className="mt-1 whitespace-pre-wrap text-sm text-muted-foreground">
@@ -87,7 +99,7 @@ export function CheckupSection({ date, checkups }: { date: string; checkups: Che
           </div>
         ))}
 
-        {open && (
+        {open && !readOnly && (
           <div className="space-y-3 rounded-lg border border-border/70 p-3">
             <div className="space-y-1.5">
               <Label htmlFor="checkup-title">产检项目</Label>

@@ -12,12 +12,14 @@ export function SummaryEditor({
   initial,
   placeholder,
   rows = 3,
+  readOnly = false,
 }: {
   type: "week" | "month";
   number: number;
   initial: string;
   placeholder?: string;
   rows?: number;
+  readOnly?: boolean;
 }) {
   const [text, setText] = useState(initial);
   const [pending, startTransition] = useTransition();
@@ -29,6 +31,21 @@ export function SummaryEditor({
       if (res.ok) toast.success(res.message ?? "已保存");
       else toast.error(res.error);
     });
+  }
+
+  if (readOnly) {
+    return (
+      <div className="space-y-2">
+        <Textarea
+          rows={rows}
+          value={text}
+          disabled
+          readOnly
+          placeholder={placeholder ?? "暂无总结"}
+        />
+        <p className="text-xs text-muted-foreground">仅可查看，没有该模块的编辑权限</p>
+      </div>
+    );
   }
 
   return (

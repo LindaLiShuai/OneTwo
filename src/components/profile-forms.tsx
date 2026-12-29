@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
-import { changePassword, updateProfile } from "@/actions/profile";
+import { changePassword, updateLoginIdentifier, updateProfile } from "@/actions/profile";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/field";
 import { calcEdd } from "@/lib/gestation";
@@ -205,6 +205,63 @@ export function PasswordForm() {
           {pending ? "提交中…" : "修改密码"}
         </Button>
       </div>
+    </div>
+  );
+}
+
+export function IdentifierForm({ currentMasked }: { currentMasked: string }) {
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [pending, startTransition] = useTransition();
+
+  function handleSave() {
+    startTransition(async () => {
+      const res = await updateLoginIdentifier(current, next);
+      if (res.ok) {
+        toast.success(res.message ?? "登录账号已更新");
+        setCurrent("");
+        setNext("");
+      } else {
+        toast.error(res.error);
+      }
+    });
+  }
+
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-muted-foreground">
+        当前登录账号：<span className="font-medium text-foreground">{currentMasked}</span>
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="space-y-1.5">
+          <Label htmlFor="id-current">当前密码（验证身份）</Label>
+          <Input
+            id="id-current"
+            type="password"
+            autoComplete="current-password"
+            value={current}
+            onChange={(e) => setCurrent(e.target.value)}
+          />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="id-next">新登录账号（手机号 / 身份证号 / 邮箱）</Label>
+          <Input
+            id="id-next"
+            type="text"
+            autoComplete="username"
+            placeholder="手机号 / 身份证号 / 邮箱"
+            value={next}
+            onChange={(e) => setNext(e.target.value)}
+          />
+        </div>
+      </div>
+      <Button
+        variant="outline"
+        onClick={handleSave}
+        disabled={pending || !current || !next}
+      >
+        {pending ? "提交中…" : "更换登录账号"}
+      </Button>
     </div>
   );
 }

@@ -100,9 +100,11 @@ function LevelRow({
 export function DayMetricsForm({
   date,
   initial,
+  readOnly = false,
 }: {
   date: string;
   initial: DayMetricsStrings;
+  readOnly?: boolean;
 }) {
   const [f, setF] = useState<DayMetricsStrings>(initial);
   const [pending, startTransition] = useTransition();
@@ -171,7 +173,8 @@ export function DayMetricsForm({
         <CardTitle>身体指标</CardTitle>
         <CardDescription>只填今天测过的项即可，未测的留空</CardDescription>
       </CardHeader>
-      <CardContent className="space-y-4">
+      <CardContent>
+        <fieldset disabled={readOnly} className="min-w-0 space-y-4">
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           <NumField label="体重" unit="kg" value={f.weightKg} onChange={set("weightKg")} placeholder="如 58.5" />
           <NumField
@@ -295,12 +298,17 @@ export function DayMetricsForm({
             <LevelRow label="水肿" value={f.edema} onChange={set("edema")} />
           </div>
         </div>
+        </fieldset>
 
-        <div className="flex items-center justify-between gap-3">
-          <p className="text-xs text-muted-foreground">数据仅用于个人记录与回顾</p>
-          <Button onClick={handleSave} disabled={pending}>
-            {pending ? "保存中…" : "保存指标"}
-          </Button>
+        <div className="mt-4 flex items-center justify-between gap-3">
+          <p className="text-xs text-muted-foreground">
+            {readOnly ? "仅可查看，没有该模块的编辑权限" : "数据仅用于个人记录与回顾"}
+          </p>
+          {!readOnly && (
+            <Button onClick={handleSave} disabled={pending}>
+              {pending ? "保存中…" : "保存指标"}
+            </Button>
+          )}
         </div>
       </CardContent>
     </Card>

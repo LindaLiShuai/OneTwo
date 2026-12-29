@@ -1,14 +1,14 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { AlertTriangle, ChevronLeft, ChevronRight } from "lucide-react";
 import { MonthSkeleton } from "@/components/skeletons";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { CheckupStatusButtons } from "@/components/checkup-status-buttons";
 import { SummaryEditor } from "@/components/summary-editor";
-import { getMonthData, type WeekBrief } from "@/lib/agg";
+import { getMemberPregnancySafe, getMonthData, type WeekBrief } from "@/lib/agg";
 import {
   CHECKUP_STATUS_LABELS,
   MOOD_LABELS,
@@ -24,7 +24,7 @@ import {
   monthRange,
   trimesterOfMonth,
 } from "@/lib/gestation";
-import { requireSession } from "@/lib/session";
+import { canWrite, requireView } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
 export async function generateMetadata({
@@ -127,8 +127,15 @@ async function MonthContent({ params }: { params: Promise<{ month: string }> }) 
     notFound();
   }
 
-  const { pregnancy } = await requireSession();
-  const d = await getMonthData(pregnancy, month);
+  const ctx = await requireView();
+  if (ctx.target.module !== "pregnancy") redirect("/");
+  const pregnancy = await getMemberPregnancySafe(ctx.target);
+  if (!pregnancy) redirect("/");
+  const [d, canStatus, canSummaries] = await Promise.all([
+    getMonthData(pregnancy, month),
+    canWrite(ctx, ctx.target, "checkups_status"),
+    canWrite(ctx, ctx.target, "summaries"),
+  ]);
   const lmp = pregnancy.lmpDate;
   const today = todayStr();
   const isCurrent = monthOfDate(lmp, today) === month;
@@ -198,6 +205,12 @@ async function MonthContent({ params }: { params: Promise<{ month: string }> }) 
           </span>
         )}
       </div>
+
+      {!ctx.isSelf && (
+        <p className="text-center text-xs text-muted-foreground">
+          正在查看 {ctx.target.name}（{ctx.target.relation}）的记录
+        </p>
+      )}
 
       {/* 体重与增重评估 */}
       <Card>
@@ -428,7 +441,11 @@ async function MonthContent({ params }: { params: Promise<{ month: string }> }) 
                 </div>
                 <p className="mt-1 text-xs text-muted-foreground">{s.description}</p>
                 <div className="mt-2">
-                  <CheckupStatusButtons scheduleId={s.id} status={s.status} />
+                  <CheckupStatusButtons
+                    scheduleId={s.id}
+                    status={s.status}
+                    readOnly={!canStatus}
+                  />
                 </div>
               </div>
             ))}
@@ -536,6 +553,7 @@ async function MonthContent({ params }: { params: Promise<{ month: string }> }) 
             type="month"
             number={month}
             initial={d.summary}
+            readOnly={!canSummaries}
             rows={4}
             placeholder="例如：这个月整体平稳，体重稳步上升，开始坚持每天散步。"
           />

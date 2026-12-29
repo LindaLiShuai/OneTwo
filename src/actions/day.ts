@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { and, eq, inArray } from "drizzle-orm";
 import { getDb } from "@/db";
 import * as t from "@/db/schema";
-import { requireSession } from "@/lib/session";
+import { requirePregnancyWrite } from "@/lib/session";
 import { addDays, isValidDateStr } from "@/lib/dates";
 import { monthOfDate, weekOfDate } from "@/lib/gestation";
 import { MEAL_TYPES } from "@/lib/constants";
@@ -63,7 +63,9 @@ async function ensureDayRecord(pregnancyId: number, date: string): Promise<numbe
 /* ---------------------------- 日期层：指标与笔记 ---------------------------- */
 
 export async function saveDayMetrics(date: string, input: DayMetricsInput): Promise<ActionResult> {
-  const { pregnancy } = await requireSession();
+  const guard = await requirePregnancyWrite("day_metrics");
+  if (!guard.ok) return { ok: false, error: guard.error };
+  const { pregnancy } = guard;
   if (!isValidDateStr(date)) return { ok: false, error: "日期无效" };
   try {
     const data = {
@@ -108,7 +110,9 @@ export async function saveDayMetrics(date: string, input: DayMetricsInput): Prom
 }
 
 export async function saveDayNote(date: string, text: string): Promise<ActionResult> {
-  const { pregnancy } = await requireSession();
+  const guard = await requirePregnancyWrite("day_notes");
+  if (!guard.ok) return { ok: false, error: guard.error };
+  const { pregnancy } = guard;
   if (!isValidDateStr(date)) return { ok: false, error: "日期无效" };
   const notes = text.trim();
   if (notes.length > 2000) return { ok: false, error: "笔记过长（最多 2000 字）" };
@@ -137,7 +141,9 @@ export async function addMealItem(
   mealType: string,
   input: MealItemInput
 ): Promise<ActionResult> {
-  const { pregnancy } = await requireSession();
+  const guard = await requirePregnancyWrite("meals");
+  if (!guard.ok) return { ok: false, error: guard.error };
+  const { pregnancy } = guard;
   if (!isValidDateStr(date)) return { ok: false, error: "日期无效" };
   if (!MEAL_TYPES.some((m) => m.key === mealType)) return { ok: false, error: "餐次无效" };
 
@@ -176,7 +182,9 @@ export async function addMealItem(
 }
 
 export async function removeMealItem(itemId: number): Promise<ActionResult> {
-  const { pregnancy } = await requireSession();
+  const guard = await requirePregnancyWrite("meals");
+  if (!guard.ok) return { ok: false, error: guard.error };
+  const { pregnancy } = guard;
   const db = getDb();
   const rows = await db
     .select({ itemId: t.mealItems.id, date: t.dayRecords.date })
@@ -192,7 +200,9 @@ export async function removeMealItem(itemId: number): Promise<ActionResult> {
 }
 
 export async function copyYesterdayMeals(date: string): Promise<ActionResult> {
-  const { pregnancy } = await requireSession();
+  const guard = await requirePregnancyWrite("meals");
+  if (!guard.ok) return { ok: false, error: guard.error };
+  const { pregnancy } = guard;
   if (!isValidDateStr(date)) return { ok: false, error: "日期无效" };
   const db = getDb();
   const yesterday = addDays(date, -1);
@@ -253,7 +263,9 @@ export async function copyYesterdayMeals(date: string): Promise<ActionResult> {
 /* ---------------------------- 日期层：产检记录 ---------------------------- */
 
 export async function saveCheckup(date: string, input: CheckupInput): Promise<ActionResult> {
-  const { pregnancy } = await requireSession();
+  const guard = await requirePregnancyWrite("checkups_record");
+  if (!guard.ok) return { ok: false, error: guard.error };
+  const { pregnancy } = guard;
   if (!isValidDateStr(date)) return { ok: false, error: "日期无效" };
   const title = (input.title ?? "").trim();
   if (!title) return { ok: false, error: "请填写产检项目" };
@@ -278,7 +290,9 @@ export async function saveCheckup(date: string, input: CheckupInput): Promise<Ac
 }
 
 export async function deleteCheckup(id: number): Promise<ActionResult> {
-  const { pregnancy } = await requireSession();
+  const guard = await requirePregnancyWrite("checkups_record");
+  if (!guard.ok) return { ok: false, error: guard.error };
+  const { pregnancy } = guard;
   const db = getDb();
   const [row] = await db
     .select({ id: t.checkups.id, date: t.checkups.date })
