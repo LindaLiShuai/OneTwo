@@ -331,6 +331,11 @@ export function LoginMethodsForm({
   const [clearPhone, setClearPhone] = useState(false);
   const [clearEmail, setClearEmail] = useState(false);
   const [pending, startTransition] = useTransition();
+  // 避免浏览器密码管理器把保存的登录账号自动填进身份证号/手机号/邮箱输入框
+  const [editable, setEditable] = useState({ idcard: false, phone: false, email: false });
+  function unlock(field: "idcard" | "phone" | "email") {
+    setEditable((prev) => (prev[field] ? prev : { ...prev, [field]: true }));
+  }
 
   function handleSave() {
     if (!current) {
@@ -358,6 +363,7 @@ export function LoginMethodsForm({
         setEmail("");
         setClearPhone(false);
         setClearEmail(false);
+        setEditable({ idcard: false, phone: false, email: false });
         router.refresh();
       } else {
         toast.error(res.error);
@@ -392,19 +398,12 @@ export function LoginMethodsForm({
             type="text"
             maxLength={18}
             autoComplete="off"
+            readOnly={!editable.idcard}
+            onFocus={() => unlock("idcard")}
+            onPointerDown={() => unlock("idcard")}
             placeholder="18 位身份证号"
             value={idcard}
             onChange={(e) => setIdcard(e.target.value)}
-          />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="lm-current">当前密码（验证身份）</Label>
-          <Input
-            id="lm-current"
-            type="password"
-            autoComplete="current-password"
-            value={current}
-            onChange={(e) => setCurrent(e.target.value)}
           />
         </div>
         <div className="space-y-1.5">
@@ -414,6 +413,9 @@ export function LoginMethodsForm({
             type="text"
             maxLength={11}
             autoComplete="off"
+            readOnly={!editable.phone}
+            onFocus={() => unlock("phone")}
+            onPointerDown={() => unlock("phone")}
             placeholder="11 位手机号"
             value={phone}
             onChange={(e) => {
@@ -436,13 +438,16 @@ export function LoginMethodsForm({
             </label>
           )}
         </div>
-        <div className="space-y-1.5">
+        <div className="space-y-1.5 sm:col-span-2">
           <Label htmlFor="lm-email">绑定 / 更换邮箱（留空不变）</Label>
           <Input
             id="lm-email"
             type="text"
             maxLength={100}
             autoComplete="off"
+            readOnly={!editable.email}
+            onFocus={() => unlock("email")}
+            onPointerDown={() => unlock("email")}
             placeholder="name@example.com"
             value={email}
             onChange={(e) => {
@@ -466,9 +471,21 @@ export function LoginMethodsForm({
           )}
         </div>
       </div>
-      <Button variant="outline" onClick={handleSave} disabled={pending}>
-        {pending ? "提交中…" : "保存登录方式"}
-      </Button>
+      <div className="space-y-3 border-t border-border/70 pt-3">
+        <div className="space-y-1.5 sm:max-w-sm">
+          <Label htmlFor="lm-current">当前密码（验证身份）</Label>
+          <Input
+            id="lm-current"
+            type="password"
+            autoComplete="current-password"
+            value={current}
+            onChange={(e) => setCurrent(e.target.value)}
+          />
+        </div>
+        <Button variant="outline" onClick={handleSave} disabled={pending}>
+          {pending ? "提交中…" : "保存登录方式"}
+        </Button>
+      </div>
     </div>
   );
 }
