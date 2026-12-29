@@ -21,7 +21,7 @@ async function rawRows<T>(res: unknown): Promise<T[]> {
 }
 
 /**
- * 旧数据兼容：把原本用 email 登录的账号迁移为新的登录标识（哈希 + 脱敏），
+ * 旧数据兼容：把最早版本用 email 登录的账号回填到 email_hash / email_masked，
  * 并为没有成员记录的旧账号补一条 owner 成员（保留原孕期档案归属）。
  * 全部语句幂等，可随每次部署重复执行。
  */
@@ -32,25 +32,19 @@ async function backfillLegacyData(db: DB) {
   const cols = await rawRows<{ c: number }>(colRes);
   if (Number(cols[0]?.c ?? 0) > 0) {
     const legacy = await rawRows<{ id: number; email: string | null }>(
-      await db.execute(sql`SELECT id, email FROM "users" WHERE identifier_hash IS NULL`)
+      await db.execute(
+        sql`SELECT id, email FROM "users" WHERE email_hash IS NULL AND phone_hash IS NULL AND idcard_hash IS NULL`
+      )
     );
     for (const row of legacy) {
       if (!row.email) continue;
       await db.execute(
-        sql`UPDATE "users" SET identifier_hash = ${hashIdentifier(row.email)}, identifier_masked = ${maskIdentifier(row.email)} WHERE id = ${row.id}`
+        sql`UPDATE "users" SET email_hash = ${hashIdentifier(row.email)}, email_masked = ${maskIdentifier(row.email)} WHERE id = ${row.id}`
       );
     }
-    await db.execute(
-      sql`UPDATE "users" SET identifier_hash = 'legacy-' || id, identifier_masked = '未绑定登录标识' WHERE identifier_hash IS NULL`
-    );
-    await db.execute(
-      sql`UPDATE "users" SET identifier_masked = '未绑定登录标识' WHERE identifier_masked IS NULL`
-    );
     await db.execute(sql`ALTER TABLE "users" DROP CONSTRAINT IF EXISTS "users_email_unique"`);
     await db.execute(sql`ALTER TABLE "users" DROP COLUMN IF EXISTS "email"`);
   }
-  await db.execute(sql`ALTER TABLE "users" ALTER COLUMN "identifier_hash" SET NOT NULL`);
-  await db.execute(sql`ALTER TABLE "users" ALTER COLUMN "identifier_masked" SET NOT NULL`);
 
   await db.execute(sql`
     INSERT INTO "family_members" ("user_id", "name", "relation", "generation", "module", "role", "pregnancy_id")

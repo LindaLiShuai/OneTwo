@@ -98,7 +98,9 @@ function CreateMemberForm({ today, onDone }: { today: string; onDone: () => void
   const [birthDate, setBirthDate] = useState("");
   const [avatar, setAvatar] = useState<string | null | undefined>(undefined);
   const [module, setModule] = useState<FamilyModule>("general");
-  const [identifier, setIdentifier] = useState("");
+  const [idcard, setIdcard] = useState("");
+  const [phone, setPhone] = useState("");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [lmpDate, setLmpDate] = useState("");
   const [nickname, setNickname] = useState("");
@@ -111,6 +113,10 @@ function CreateMemberForm({ today, onDone }: { today: string; onDone: () => void
     }
     if (birthDate && birthDate > today) {
       toast.error("出生日期不能晚于今天");
+      return;
+    }
+    if (!idcard.trim()) {
+      toast.error("请填写身份证号");
       return;
     }
     if (password.length < 8) {
@@ -127,7 +133,9 @@ function CreateMemberForm({ today, onDone }: { today: string; onDone: () => void
         relation,
         generation: relationGeneration(relation),
         module,
-        identifier,
+        idcard,
+        phone,
+        email,
         password,
         lmpDate: module === "pregnancy" ? lmpDate : undefined,
         nickname: module === "pregnancy" ? nickname : undefined,
@@ -149,7 +157,7 @@ function CreateMemberForm({ today, onDone }: { today: string; onDone: () => void
       <CardHeader>
         <CardTitle>添加家庭成员</CardTitle>
         <CardDescription>
-          成员账号由主账号直接创建，登录账号支持手机号 / 身份证号 / 邮箱
+          成员账号由主账号直接创建；身份证号必填且唯一，手机号、邮箱可选，绑定后均可用于登录
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -199,14 +207,39 @@ function CreateMemberForm({ today, onDone }: { today: string; onDone: () => void
             </Select>
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="cm-identifier">登录账号（手机号 / 身份证号 / 邮箱）</Label>
+            <Label htmlFor="cm-idcard">身份证号（必填）</Label>
             <Input
-              id="cm-identifier"
-              value={identifier}
+              id="cm-idcard"
+              type="text"
+              maxLength={18}
+              autoComplete="off"
+              placeholder="18 位身份证号"
+              value={idcard}
+              onChange={(e) => setIdcard(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="cm-phone">手机号（可选，可用于登录）</Label>
+            <Input
+              id="cm-phone"
+              type="text"
+              maxLength={11}
+              autoComplete="off"
+              placeholder="11 位手机号"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="cm-email">邮箱（可选，可用于登录）</Label>
+            <Input
+              id="cm-email"
+              type="text"
               maxLength={100}
               autoComplete="off"
-              placeholder="手机号 / 身份证号 / 邮箱"
-              onChange={(e) => setIdentifier(e.target.value)}
+              placeholder="name@example.com"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
             />
           </div>
           <div className="space-y-1.5">
@@ -487,7 +520,9 @@ function MemberPanel({
           </Button>
         </div>
         <CardDescription>
-          登录账号：{target.identifierMasked}
+          身份证号：{target.idcardMasked ?? "待补填"}
+          {target.phoneMasked ? ` · 手机号：${target.phoneMasked}` : ""}
+          {target.emailMasked ? ` · 邮箱：${target.emailMasked}` : ""}
           {profileMeta ? ` · ${profileMeta}` : ""}
         </CardDescription>
       </CardHeader>

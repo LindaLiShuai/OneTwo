@@ -14,10 +14,18 @@ import {
 
 export const users = pgTable("users", {
   id: serial("id").primaryKey(),
-  /** HMAC-SHA256(登录标识归一化值)，登录标识可以是邮箱/手机号/身份证号，不存明文 */
-  identifierHash: text("identifier_hash").notNull().unique(),
-  /** 脱敏后的登录标识，仅用于界面展示 */
-  identifierMasked: text("identifier_masked").notNull(),
+  /** HMAC-SHA256(归一化身份证号)，必填且唯一；存量账号补填前可为空，不存明文 */
+  idcardHash: text("idcard_hash").unique(),
+  /** 脱敏后的身份证号，仅用于界面展示 */
+  idcardMasked: text("idcard_masked"),
+  /** HMAC-SHA256(归一化手机号)，可选且唯一，不存明文 */
+  phoneHash: text("phone_hash").unique(),
+  /** 脱敏后的手机号，仅用于界面展示 */
+  phoneMasked: text("phone_masked"),
+  /** HMAC-SHA256(归一化邮箱)，可选且唯一，不存明文 */
+  emailHash: text("email_hash").unique(),
+  /** 脱敏后的邮箱，仅用于界面展示 */
+  emailMasked: text("email_masked"),
   passwordHash: text("password_hash").notNull(),
   displayName: text("display_name"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

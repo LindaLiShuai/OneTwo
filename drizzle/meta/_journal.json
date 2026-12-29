@@ -36,6 +36,13 @@
       "when": 1798530161127,
       "tag": "0004_member_profile",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798533297647,
+      "tag": "0005_login_credentials",
+      "breakpoints": true
     }
   ]
 }

@@ -5,16 +5,11 @@ import { and, eq } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import { getDb } from "@/db";
 import { familyMembers, memberAvatars, moduleGrants, pregnancies, users } from "@/db/schema";
+import { findCredentialConflict } from "@/lib/account";
 import { AVATAR_INVALID_ERROR, applyMemberAvatar, parseAvatarDataUrl } from "@/lib/avatar";
 import { getFamilyMembers, requireViewer } from "@/lib/session";
 import { isValidDateStr, todayStr } from "@/lib/dates";
-import {
-  detectIdentifierType,
-  hashIdentifier,
-  IDENTIFIER_HINT,
-  maskIdentifier,
-  normalizeIdentifier,
-} from "@/lib/identifier";
+import { parseLoginCredentials } from "@/lib/identifier";
 import {
   FAMILY_MODULES,
   GENERATIONS,
@@ -32,7 +27,6 @@ export async function createMember(input: CreateMemberInput): Promise<ActionResu
   const relation = (input.relation ?? "").trim() || "其他";
   const generation = Number(input.generation);
   const mod = input.module as FamilyModule;
-  const identifierRaw = (input.identifier ?? "").trim();
   const password = input.password ?? "";
 
   if (!name) return { ok: false, error: "请填写称呼" };
@@ -44,10 +38,13 @@ export async function createMember(input: CreateMemberInput): Promise<ActionResu
   if (!(FAMILY_MODULES as readonly string[]).includes(mod)) {
     return { ok: false, error: "模块类型无效" };
   }
-  if (identifierRaw.length > 100) return { ok: false, error: "登录账号过长" };
-  if (!detectIdentifierType(identifierRaw)) {
-    return { ok: false, error: `登录账号格式不正确，请填写${IDENTIFIER_HINT}` };
-  }
+  const credResult = parseLoginCredentials({
+    idcard: input.idcard,
+    phone: input.phone,
+    email: input.email,
+  });
+  if (!credResult.ok) return { ok: false, error: credResult.error };
+  const creds = credResult.value;
   if (password.length < 8) return { ok: false, error: "初始密码至少 8 位" };
 
   const genderResult = parseGenderInput(input.gender);
@@ -71,20 +68,23 @@ export async function createMember(input: CreateMemberInput): Promise<ActionResu
   }
 
   const db = getDb();
-  const hash = hashIdentifier(normalizeIdentifier(identifierRaw));
-  const [dup] = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(eq(users.identifierHash, hash))
-    .limit(1);
-  if (dup) return { ok: false, error: "该登录账号已被使用" };
+  const conflict = await findCredentialConflict({
+    idcardHash: creds.idcard.hash,
+    phoneHash: creds.phone?.hash ?? null,
+    emailHash: creds.email?.hash ?? null,
+  });
+  if (conflict) return { ok: false, error: conflict };
 
   const passwordHash = await bcrypt.hash(password, 10);
   const [user] = await db
     .insert(users)
     .values({
-      identifierHash: hash,
-      identifierMasked: maskIdentifier(identifierRaw),
+      idcardHash: creds.idcard.hash,
+      idcardMasked: creds.idcard.masked,
+      phoneHash: creds.phone?.hash ?? null,
+      phoneMasked: creds.phone?.masked ?? null,
+      emailHash: creds.email?.hash ?? null,
+      emailMasked: creds.email?.masked ?? null,
       passwordHash,
       displayName: name,
     })

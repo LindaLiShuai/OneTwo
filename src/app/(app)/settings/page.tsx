@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Download, LogOut } from "lucide-react";
 import { logoutAction } from "@/actions/auth";
 import {
-  IdentifierForm,
+  LoginMethodsForm,
   PasswordForm,
   ProfileForm,
   SelfProfileForm,
@@ -108,8 +108,13 @@ async function SettingsContent() {
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="rounded-lg border border-border/70 p-3">
-            <div className="mb-2 text-sm font-medium">登录账号</div>
-            <IdentifierForm currentMasked={user.identifierMasked} />
+            <div className="mb-2 text-sm font-medium">登录方式</div>
+            <LoginMethodsForm
+              key={user.id}
+              idcardMasked={user.idcardMasked ?? ""}
+              phoneMasked={user.phoneMasked}
+              emailMasked={user.emailMasked}
+            />
           </div>
           <div className="rounded-lg border border-border/70 p-3">
             <div className="mb-2 text-sm font-medium">修改密码</div>

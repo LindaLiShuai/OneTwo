@@ -30,7 +30,8 @@ export default function SetupPage() {
 
 async function SetupGate() {
   await connection();
-  if (await getSessionUser()) redirect("/");
+  const user = await getSessionUser();
+  if (user) redirect(user.idcardHash ? "/" : "/complete-idcard");
   const existing = await getDb().select({ id: users.id }).from(users).limit(1);
   if (existing.length > 0) redirect("/login");
   return (

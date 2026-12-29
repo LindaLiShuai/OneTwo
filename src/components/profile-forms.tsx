@@ -1,10 +1,11 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
   changePassword,
-  updateLoginIdentifier,
+  updateLoginMethods,
   updateOwnProfile,
   updateProfile,
 } from "@/actions/profile";
@@ -313,18 +314,51 @@ export function PasswordForm() {
   );
 }
 
-export function IdentifierForm({ currentMasked }: { currentMasked: string }) {
+export function LoginMethodsForm({
+  idcardMasked,
+  phoneMasked,
+  emailMasked,
+}: {
+  idcardMasked: string;
+  phoneMasked: string | null;
+  emailMasked: string | null;
+}) {
+  const router = useRouter();
   const [current, setCurrent] = useState("");
-  const [next, setNext] = useState("");
+  const [idcard, setIdcard] = useState("");
+  const [phone, setPhone] = useState("");
+  const [email, setEmail] = useState("");
+  const [clearPhone, setClearPhone] = useState(false);
+  const [clearEmail, setClearEmail] = useState(false);
   const [pending, startTransition] = useTransition();
 
   function handleSave() {
+    if (!current) {
+      toast.error("请输入当前密码验证身份");
+      return;
+    }
+    if (!idcard.trim() && !phone.trim() && !email.trim() && !clearPhone && !clearEmail) {
+      toast.error("请填写要绑定的登录方式，或选择解除绑定");
+      return;
+    }
     startTransition(async () => {
-      const res = await updateLoginIdentifier(current, next);
+      const res = await updateLoginMethods({
+        currentPassword: current,
+        idcard,
+        phone,
+        email,
+        clearPhone,
+        clearEmail,
+      });
       if (res.ok) {
-        toast.success(res.message ?? "登录账号已更新");
+        toast.success(res.message ?? "登录方式已更新");
         setCurrent("");
-        setNext("");
+        setIdcard("");
+        setPhone("");
+        setEmail("");
+        setClearPhone(false);
+        setClearEmail(false);
+        router.refresh();
       } else {
         toast.error(res.error);
       }
@@ -333,14 +367,40 @@ export function IdentifierForm({ currentMasked }: { currentMasked: string }) {
 
   return (
     <div className="space-y-3">
-      <p className="text-sm text-muted-foreground">
-        当前登录账号：<span className="font-medium text-foreground">{currentMasked}</span>
+      <div className="grid gap-1.5 rounded-lg bg-muted/40 p-3 text-sm sm:grid-cols-3">
+        <p>
+          身份证号（必填）：
+          <span className="font-medium text-foreground">{idcardMasked || "未填写"}</span>
+        </p>
+        <p>
+          手机号：
+          <span className="font-medium text-foreground">{phoneMasked ?? "未绑定"}</span>
+        </p>
+        <p>
+          邮箱：
+          <span className="font-medium text-foreground">{emailMasked ?? "未绑定"}</span>
+        </p>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        身份证号必填且唯一；手机号、邮箱可选，绑定后三者任一 + 密码均可登录。下方留空表示保持当前绑定不变。
       </p>
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-1.5">
-          <Label htmlFor="id-current">当前密码（验证身份）</Label>
+          <Label htmlFor="lm-idcard">更换身份证号（留空不变）</Label>
           <Input
-            id="id-current"
+            id="lm-idcard"
+            type="text"
+            maxLength={18}
+            autoComplete="off"
+            placeholder="18 位身份证号"
+            value={idcard}
+            onChange={(e) => setIdcard(e.target.value)}
+          />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="lm-current">当前密码（验证身份）</Label>
+          <Input
+            id="lm-current"
             type="password"
             autoComplete="current-password"
             value={current}
@@ -348,23 +408,66 @@ export function IdentifierForm({ currentMasked }: { currentMasked: string }) {
           />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="id-next">新登录账号（手机号 / 身份证号 / 邮箱）</Label>
+          <Label htmlFor="lm-phone">绑定 / 更换手机号（留空不变）</Label>
           <Input
-            id="id-next"
+            id="lm-phone"
             type="text"
-            autoComplete="username"
-            placeholder="手机号 / 身份证号 / 邮箱"
-            value={next}
-            onChange={(e) => setNext(e.target.value)}
+            maxLength={11}
+            autoComplete="off"
+            placeholder="11 位手机号"
+            value={phone}
+            onChange={(e) => {
+              setPhone(e.target.value);
+              if (e.target.value) setClearPhone(false);
+            }}
           />
+          {phoneMasked && (
+            <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+              <input
+                type="checkbox"
+                className="accent-primary"
+                checked={clearPhone}
+                onChange={(e) => {
+                  setClearPhone(e.target.checked);
+                  if (e.target.checked) setPhone("");
+                }}
+              />
+              解除当前手机号绑定
+            </label>
+          )}
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="lm-email">绑定 / 更换邮箱（留空不变）</Label>
+          <Input
+            id="lm-email"
+            type="text"
+            maxLength={100}
+            autoComplete="off"
+            placeholder="name@example.com"
+            value={email}
+            onChange={(e) => {
+              setEmail(e.target.value);
+              if (e.target.value) setClearEmail(false);
+            }}
+          />
+          {emailMasked && (
+            <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+              <input
+                type="checkbox"
+                className="accent-primary"
+                checked={clearEmail}
+                onChange={(e) => {
+                  setClearEmail(e.target.checked);
+                  if (e.target.checked) setEmail("");
+                }}
+              />
+              解除当前邮箱绑定
+            </label>
+          )}
         </div>
       </div>
-      <Button
-        variant="outline"
-        onClick={handleSave}
-        disabled={pending || !current || !next}
-      >
-        {pending ? "提交中…" : "更换登录账号"}
+      <Button variant="outline" onClick={handleSave} disabled={pending}>
+        {pending ? "提交中…" : "保存登录方式"}
       </Button>
     </div>
   );

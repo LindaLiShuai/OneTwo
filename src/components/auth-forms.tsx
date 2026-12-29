@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState, useState } from "react";
-import { loginAction, setupAction } from "@/actions/auth";
+import { completeIdcardAction, loginAction, logoutAction, setupAction } from "@/actions/auth";
 import { AvatarPicker } from "@/components/avatar-picker";
 import { Button } from "@/components/ui/button";
 import { Input, Label, Select } from "@/components/ui/field";
@@ -22,10 +22,13 @@ export function LoginForm() {
           type="text"
           required
           autoComplete="username"
-          placeholder="手机号 / 身份证号 / 邮箱"
+          placeholder={IDENTIFIER_HINT}
           value={identifier}
           onChange={(e) => setIdentifier(e.target.value)}
         />
+        <p className="text-xs text-muted-foreground">
+          支持身份证号、已绑定的手机号或邮箱登录，三者任一 + 密码均可
+        </p>
       </div>
       <div className="space-y-1.5">
         <Label htmlFor="password">密码</Label>
@@ -41,7 +44,9 @@ export function LoginForm() {
 
 export function SetupForm({ today }: { today: string }) {
   const [state, action, pending] = useActionState(setupAction, null);
-  const [identifier, setIdentifier] = useState("");
+  const [idcard, setIdcard] = useState("");
+  const [phone, setPhone] = useState("");
+  const [email, setEmail] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [memberName, setMemberName] = useState("");
   const [module, setModule] = useState<"pregnancy" | "general">("pregnancy");
@@ -89,16 +94,43 @@ export function SetupForm({ today }: { today: string }) {
       />
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-1.5">
-          <Label htmlFor="identifier">登录账号（{IDENTIFIER_HINT}）</Label>
+          <Label htmlFor="idcard">身份证号（必填）</Label>
           <Input
-            id="identifier"
-            name="identifier"
+            id="idcard"
+            name="idcard"
             type="text"
             required
-            autoComplete="username"
-            placeholder="手机号 / 身份证号 / 邮箱"
-            value={identifier}
-            onChange={(e) => setIdentifier(e.target.value)}
+            maxLength={18}
+            autoComplete="off"
+            placeholder="18 位身份证号"
+            value={idcard}
+            onChange={(e) => setIdcard(e.target.value)}
+          />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="phone">手机号（可选，可用于登录）</Label>
+          <Input
+            id="phone"
+            name="phone"
+            type="text"
+            maxLength={11}
+            autoComplete="off"
+            placeholder="11 位手机号"
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
+          />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="email">邮箱（可选，可用于登录）</Label>
+          <Input
+            id="email"
+            name="email"
+            type="text"
+            maxLength={100}
+            autoComplete="off"
+            placeholder="name@example.com"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
           />
         </div>
         <div className="space-y-1.5">
@@ -186,6 +218,9 @@ export function SetupForm({ today }: { today: string }) {
           />
         </div>
       </div>
+      <p className="text-xs text-muted-foreground">
+        身份证号必填且唯一；手机号、邮箱可选，绑定后与身份证号任一 + 密码均可登录。所有号码仅以哈希形式保存，界面只展示脱敏信息。
+      </p>
 
       {module === "pregnancy" && (
         <div className="rounded-lg border border-border bg-muted/40 p-3">
@@ -252,5 +287,56 @@ export function SetupForm({ today }: { today: string }) {
         主账号创建后可登录，并在「家庭」中为家人创建成员账号、分配模块与代记权限。
       </p>
     </form>
+  );
+}
+
+/** 存量账号登录后强制补填身份证号 */
+export function CompleteIdcardForm({
+  idcardMasked,
+  phoneMasked,
+  emailMasked,
+}: {
+  idcardMasked: string;
+  phoneMasked: string | null;
+  emailMasked: string | null;
+}) {
+  const [state, action, pending] = useActionState(completeIdcardAction, null);
+  return (
+    <div className="space-y-4">
+      <form action={action} className="space-y-4">
+        <div className="space-y-1 rounded-lg border border-border bg-muted/40 p-3 text-sm">
+          <p className="font-medium">当前绑定的登录方式</p>
+          <ul className="mt-1 space-y-0.5 text-muted-foreground">
+            <li>身份证号：{idcardMasked || "待补填"}</li>
+            {phoneMasked && <li>手机号：{phoneMasked}</li>}
+            {emailMasked && <li>邮箱：{emailMasked}</li>}
+          </ul>
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="complete-idcard">身份证号（必填）</Label>
+          <Input
+            id="complete-idcard"
+            name="idcard"
+            type="text"
+            required
+            maxLength={18}
+            autoComplete="off"
+            placeholder="18 位身份证号"
+          />
+          <p className="text-xs text-muted-foreground">
+            为便于家庭成员身份管理，请先补填身份证号后继续使用。身份证号仅以哈希形式保存，界面只展示脱敏号码（如 110***********123X）。
+          </p>
+        </div>
+        {state?.error && <p className="text-sm text-destructive">{state.error}</p>}
+        <Button type="submit" className="w-full" disabled={pending}>
+          {pending ? "保存中…" : "保存并进入"}
+        </Button>
+      </form>
+      <form action={logoutAction}>
+        <Button type="submit" variant="ghost" className="w-full">
+          退出登录 / 切换账号
+        </Button>
+      </form>
+    </div>
   );
 }

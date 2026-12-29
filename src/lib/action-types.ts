@@ -62,7 +62,9 @@ export interface CreateMemberInput {
   relation: string;
   generation: number;
   module: "pregnancy" | "general";
-  identifier: string;
+  idcard: string;
+  phone?: string;
+  email?: string;
   password: string;
   lmpDate?: string;
   nickname?: string;
@@ -85,6 +87,15 @@ export interface SelfProfileInput {
   gender?: string;
   birthDate?: string;
   avatar?: string | null;
+}
+
+export interface UpdateLoginMethodsInput {
+  currentPassword: string;
+  idcard?: string;
+  phone?: string;
+  email?: string;
+  clearPhone?: boolean;
+  clearEmail?: boolean;
 }
 
 export type AuthFormState = { error?: string } | null;

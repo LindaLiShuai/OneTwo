@@ -3,7 +3,11 @@ import {
   detectIdentifierType,
   hashIdentifier,
   maskIdentifier,
+  normalizeEmail,
+  normalizeIdCard,
   normalizeIdentifier,
+  normalizePhone,
+  parseLoginCredentials,
 } from "./identifier";
 
 // 11010519900307234 + 校验位 6
@@ -119,5 +123,78 @@ describe("hashIdentifier", () => {
   it("缺少 AUTH_SECRET 时抛错", () => {
     vi.stubEnv("AUTH_SECRET", "");
     expect(() => hashIdentifier("13800138000")).toThrow(/AUTH_SECRET/);
+  });
+});
+
+describe("normalizeIdCard / normalizePhone / normalizeEmail", () => {
+  it("合法值返回归一化结果", () => {
+    expect(normalizeIdCard(` ${VALID_IDCARD_LOWER_X} `)).toBe(VALID_IDCARD_X);
+    expect(normalizePhone(" 13800138000 ")).toBe("13800138000");
+    expect(normalizeEmail(" Alice@QQ.COM ")).toBe("alice@qq.com");
+  });
+
+  it("非法值或类型不匹配返回 null", () => {
+    expect(normalizeIdCard("13800138000")).toBeNull();
+    expect(normalizeIdCard("110105199003072345")).toBeNull();
+    expect(normalizePhone(VALID_IDCARD)).toBeNull();
+    expect(normalizePhone("12800138000")).toBeNull();
+    expect(normalizeEmail("13800138000")).toBeNull();
+    expect(normalizeEmail("alice@qq")).toBeNull();
+  });
+});
+
+describe("parseLoginCredentials", () => {
+  beforeEach(() => {
+    vi.stubEnv("AUTH_SECRET", "test-secret-a");
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("身份证号必填且校验格式", () => {
+    expect(parseLoginCredentials({ idcard: "" })).toEqual({ ok: false, error: "请填写身份证号" });
+    expect(parseLoginCredentials({ idcard: "123" }).ok).toBe(false);
+    const res = parseLoginCredentials({ idcard: VALID_IDCARD_LOWER_X });
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.value.idcard.hash).toBe(hashIdentifier(VALID_IDCARD_X));
+      expect(res.value.idcard.masked).toBe(maskIdentifier(VALID_IDCARD_X));
+      expect(res.value.phone).toBeNull();
+      expect(res.value.email).toBeNull();
+    }
+  });
+
+  it("手机号与邮箱可选，填写则校验格式并分别哈希脱敏", () => {
+    const res = parseLoginCredentials({
+      idcard: VALID_IDCARD,
+      phone: " 13800138000 ",
+      email: "Alice@QQ.com",
+    });
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.value.phone).toEqual({
+        hash: hashIdentifier("13800138000"),
+        masked: "138****8000",
+      });
+      expect(res.value.email).toEqual({
+        hash: hashIdentifier("alice@qq.com"),
+        masked: "a***@qq.com",
+      });
+    }
+    expect(parseLoginCredentials({ idcard: VALID_IDCARD, phone: "12345" }).ok).toBe(false);
+    expect(parseLoginCredentials({ idcard: VALID_IDCARD, email: "bad@" }).ok).toBe(false);
+  });
+
+  it("空白手机号、邮箱视为未填写", () => {
+    const res = parseLoginCredentials({
+      idcard: VALID_IDCARD,
+      phone: "   ",
+      email: null,
+    });
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.value.phone).toBeNull();
+      expect(res.value.email).toBeNull();
+    }
   });
 });

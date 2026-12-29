@@ -5,6 +5,7 @@ import { getMemberByUserId, getSessionUser } from "@/lib/session";
 export async function GET() {
   const user = await getSessionUser();
   if (!user) return Response.json({ error: "未登录" }, { status: 401 });
+  if (!user.idcardHash) return Response.json({ error: "请先补全身份证号" }, { status: 403 });
   const member = await getMemberByUserId(user.id);
   if (!member || member.role !== "owner") {
     return Response.json({ error: "仅主账号可以导出全家数据" }, { status: 403 });

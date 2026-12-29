@@ -941,7 +941,9 @@ export interface FamilyMemberView {
   gender: string | null;
   birthDate: string | null;
   avatarVersion: number | null;
-  identifierMasked: string;
+  idcardMasked: string | null;
+  phoneMasked: string | null;
+  emailMasked: string | null;
   /** 权限项 key → 被授权代记的家庭成员 userId 列表 */
   grants: Record<string, number[]>;
 }
@@ -973,29 +975,41 @@ export async function getFamilyMembersWithGrants(): Promise<FamilyMemberView[]> 
   const [members, grantRows, userRows] = await Promise.all([
     db.select().from(t.familyMembers).orderBy(asc(t.familyMembers.id)),
     db.select().from(t.moduleGrants),
-    db.select({ id: t.users.id, masked: t.users.identifierMasked }).from(t.users),
+    db
+      .select({
+        id: t.users.id,
+        idcard: t.users.idcardMasked,
+        phone: t.users.phoneMasked,
+        email: t.users.emailMasked,
+      })
+      .from(t.users),
   ]);
-  const maskedByUser = new Map(userRows.map((u) => [u.id, u.masked]));
+  const userById = new Map(userRows.map((u) => [u.id, u]));
   const grantsByTarget = new Map<number, Record<string, number[]>>();
   for (const g of grantRows) {
     const rec = grantsByTarget.get(g.targetMemberId) ?? {};
     (rec[g.module] ??= []).push(g.granteeUserId);
     grantsByTarget.set(g.targetMemberId, rec);
   }
-  return members.map((m) => ({
-    id: m.id,
-    userId: m.userId,
-    name: m.name,
-    relation: m.relation,
-    generation: m.generation,
-    module: m.module,
-    role: m.role,
-    gender: m.gender,
-    birthDate: m.birthDate,
-    avatarVersion: m.avatarUpdatedAt ? m.avatarUpdatedAt.getTime() : null,
-    identifierMasked: maskedByUser.get(m.userId) ?? "",
-    grants: grantsByTarget.get(m.id) ?? {},
-  }));
+  return members.map((m) => {
+    const u = userById.get(m.userId);
+    return {
+      id: m.id,
+      userId: m.userId,
+      name: m.name,
+      relation: m.relation,
+      generation: m.generation,
+      module: m.module,
+      role: m.role,
+      gender: m.gender,
+      birthDate: m.birthDate,
+      avatarVersion: m.avatarUpdatedAt ? m.avatarUpdatedAt.getTime() : null,
+      idcardMasked: u?.idcard ?? null,
+      phoneMasked: u?.phone ?? null,
+      emailMasked: u?.email ?? null,
+      grants: grantsByTarget.get(m.id) ?? {},
+    };
+  });
 }
 
 export interface FamilyMemberOverview {
@@ -1099,7 +1113,9 @@ export async function buildFamilyExport() {
     db
       .select({
         id: t.users.id,
-        masked: t.users.identifierMasked,
+        idcard: t.users.idcardMasked,
+        phone: t.users.phoneMasked,
+        email: t.users.emailMasked,
         displayName: t.users.displayName,
       })
       .from(t.users),
@@ -1118,7 +1134,9 @@ export async function buildFamilyExport() {
       gender: m.gender,
       birthDate: m.birthDate,
       account: {
-        identifierMasked: u?.masked ?? "",
+        idcardMasked: u?.idcard ?? "",
+        phoneMasked: u?.phone ?? null,
+        emailMasked: u?.email ?? null,
         displayName: u?.displayName ?? "",
       },
     };

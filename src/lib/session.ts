@@ -30,6 +30,7 @@ export async function getSessionUser(): Promise<User | null> {
 export async function requireUser(): Promise<User> {
   const user = await getSessionUser();
   if (!user) redirect("/login");
+  if (!user.idcardHash) redirect("/complete-idcard");
   return user;
 }
 

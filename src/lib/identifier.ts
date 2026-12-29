@@ -34,6 +34,24 @@ export function normalizeIdentifier(raw: string): string {
   return s;
 }
 
+/** 校验并归一化身份证号，不合法返回 null */
+export function normalizeIdCard(raw: string): string | null {
+  const s = raw.trim();
+  return detectIdentifierType(s) === "idcard" ? s.toUpperCase() : null;
+}
+
+/** 校验并归一化手机号，不合法返回 null */
+export function normalizePhone(raw: string): string | null {
+  const s = raw.trim();
+  return detectIdentifierType(s) === "phone" ? s : null;
+}
+
+/** 校验并归一化邮箱，不合法返回 null */
+export function normalizeEmail(raw: string): string | null {
+  const s = raw.trim();
+  return detectIdentifierType(s) === "email" ? s.toLowerCase() : null;
+}
+
 /** HMAC-SHA256(AUTH_SECRET, 归一化标识)，数据库中只存此哈希 */
 export function hashIdentifier(raw: string): string {
   const secret = process.env.AUTH_SECRET;
@@ -60,4 +78,57 @@ export function maskIdentifier(raw: string): string {
   return `${s.slice(0, 1)}***${s.slice(-1)}`;
 }
 
-export const IDENTIFIER_HINT = "手机号 / 身份证号 / 邮箱";
+export const IDENTIFIER_HINT = "身份证号 / 手机号 / 邮箱";
+export const IDCARD_FORMAT_ERROR = "身份证号格式不正确，请填写 18 位有效身份证号";
+
+export interface CredentialPair {
+  hash: string;
+  masked: string;
+}
+
+export interface ParsedCredentials {
+  idcard: CredentialPair;
+  phone: CredentialPair | null;
+  email: CredentialPair | null;
+}
+
+export type ParseCredentialsResult =
+  | { ok: true; value: ParsedCredentials }
+  | { ok: false; error: string };
+
+/** 解析账号的三类登录凭据：身份证号必填；手机号、邮箱可选，填写则校验格式 */
+export function parseLoginCredentials(input: {
+  idcard?: unknown;
+  phone?: unknown;
+  email?: unknown;
+}): ParseCredentialsResult {
+  const idcardRaw = typeof input.idcard === "string" ? input.idcard.trim() : "";
+  if (!idcardRaw) return { ok: false, error: "请填写身份证号" };
+  const idcard = normalizeIdCard(idcardRaw);
+  if (!idcard) return { ok: false, error: IDCARD_FORMAT_ERROR };
+
+  let phone: CredentialPair | null = null;
+  const phoneRaw = typeof input.phone === "string" ? input.phone.trim() : "";
+  if (phoneRaw) {
+    const normalized = normalizePhone(phoneRaw);
+    if (!normalized) return { ok: false, error: "手机号格式不正确" };
+    phone = { hash: hashIdentifier(normalized), masked: maskIdentifier(normalized) };
+  }
+
+  let email: CredentialPair | null = null;
+  const emailRaw = typeof input.email === "string" ? input.email.trim() : "";
+  if (emailRaw) {
+    const normalized = normalizeEmail(emailRaw);
+    if (!normalized) return { ok: false, error: "邮箱格式不正确" };
+    email = { hash: hashIdentifier(normalized), masked: maskIdentifier(normalized) };
+  }
+
+  return {
+    ok: true,
+    value: {
+      idcard: { hash: hashIdentifier(idcard), masked: maskIdentifier(idcard) },
+      phone,
+      email,
+    },
+  };
+}

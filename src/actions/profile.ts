@@ -1,22 +1,29 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { and, eq, ne } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import { getDb } from "@/db";
 import { familyMembers, pregnancies, users } from "@/db/schema";
+import { findCredentialConflict } from "@/lib/account";
 import { AVATAR_INVALID_ERROR, applyMemberAvatar, parseAvatarDataUrl } from "@/lib/avatar";
 import { getMemberPregnancy, requireUser, requireViewer } from "@/lib/session";
 import { isValidDateStr, todayStr } from "@/lib/dates";
 import {
-  detectIdentifierType,
   hashIdentifier,
-  IDENTIFIER_HINT,
+  IDCARD_FORMAT_ERROR,
   maskIdentifier,
-  normalizeIdentifier,
+  normalizeEmail,
+  normalizeIdCard,
+  normalizePhone,
 } from "@/lib/identifier";
 import { parseBirthDateInput, parseGenderInput } from "@/lib/profile";
-import type { ActionResult, ProfileInput, SelfProfileInput } from "@/lib/action-types";
+import type {
+  ActionResult,
+  ProfileInput,
+  SelfProfileInput,
+  UpdateLoginMethodsInput,
+} from "@/lib/action-types";
 
 /** 编辑自己（登录账号本人）的孕期档案 */
 export async function updateProfile(input: ProfileInput): Promise<ActionResult> {
@@ -89,33 +96,68 @@ export async function changePassword(current: string, next: string): Promise<Act
   return { ok: true, message: "密码已修改" };
 }
 
-/** 修改自己的登录账号（手机号 / 身份证号 / 邮箱），需验证当前密码 */
-export async function updateLoginIdentifier(
-  currentPassword: string,
-  newIdentifier: string
-): Promise<ActionResult> {
+/** 修改自己的登录方式：身份证号必填，手机号/邮箱可选，填写则各自唯一；需验证当前密码 */
+export async function updateLoginMethods(input: UpdateLoginMethodsInput): Promise<ActionResult> {
   const user = await requireUser();
-  const raw = (newIdentifier ?? "").trim();
-  if (raw.length > 100) return { ok: false, error: "登录账号过长" };
-  if (!detectIdentifierType(raw)) {
-    return { ok: false, error: `登录账号格式不正确，请填写${IDENTIFIER_HINT}` };
-  }
-  const ok = await bcrypt.compare(currentPassword ?? "", user.passwordHash);
+  const currentPassword = input.currentPassword ?? "";
+  if (!currentPassword) return { ok: false, error: "请输入当前密码" };
+  const ok = await bcrypt.compare(currentPassword, user.passwordHash);
   if (!ok) return { ok: false, error: "当前密码不正确" };
 
-  const hash = hashIdentifier(normalizeIdentifier(raw));
-  const db = getDb();
-  const [dup] = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(and(eq(users.identifierHash, hash), ne(users.id, user.id)))
-    .limit(1);
-  if (dup) return { ok: false, error: "该登录账号已被其他成员使用" };
+  const patch: {
+    idcardHash?: string;
+    idcardMasked?: string;
+    phoneHash?: string | null;
+    phoneMasked?: string | null;
+    emailHash?: string | null;
+    emailMasked?: string | null;
+  } = {};
+  const hashes: { idcardHash?: string; phoneHash?: string; emailHash?: string } = {};
 
-  await db
-    .update(users)
-    .set({ identifierHash: hash, identifierMasked: maskIdentifier(raw) })
-    .where(eq(users.id, user.id));
+  const idcardRaw = (input.idcard ?? "").trim();
+  if (idcardRaw) {
+    const idcard = normalizeIdCard(idcardRaw);
+    if (!idcard) return { ok: false, error: IDCARD_FORMAT_ERROR };
+    const hash = hashIdentifier(idcard);
+    patch.idcardHash = hash;
+    patch.idcardMasked = maskIdentifier(idcard);
+    hashes.idcardHash = hash;
+  }
+
+  const phoneRaw = (input.phone ?? "").trim();
+  if (phoneRaw) {
+    const phone = normalizePhone(phoneRaw);
+    if (!phone) return { ok: false, error: "手机号格式不正确" };
+    const hash = hashIdentifier(phone);
+    patch.phoneHash = hash;
+    patch.phoneMasked = maskIdentifier(phone);
+    hashes.phoneHash = hash;
+  } else if (input.clearPhone) {
+    patch.phoneHash = null;
+    patch.phoneMasked = null;
+  }
+
+  const emailRaw = (input.email ?? "").trim();
+  if (emailRaw) {
+    const email = normalizeEmail(emailRaw);
+    if (!email) return { ok: false, error: "邮箱格式不正确" };
+    const hash = hashIdentifier(email);
+    patch.emailHash = hash;
+    patch.emailMasked = maskIdentifier(email);
+    hashes.emailHash = hash;
+  } else if (input.clearEmail) {
+    patch.emailHash = null;
+    patch.emailMasked = null;
+  }
+
+  if (Object.keys(patch).length === 0) {
+    return { ok: false, error: "请填写要绑定的登录方式，或选择解除绑定" };
+  }
+
+  const conflict = await findCredentialConflict(hashes, user.id);
+  if (conflict) return { ok: false, error: conflict };
+
+  await getDb().update(users).set(patch).where(eq(users.id, user.id));
   revalidatePath("/", "layout");
-  return { ok: true, message: "登录账号已更新" };
+  return { ok: true, message: "登录方式已更新" };
 }
