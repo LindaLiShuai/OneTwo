@@ -119,16 +119,38 @@ export function buildTreeLayout(members: TreeMemberNode[], selfId?: number | nul
     const inGenAll = members
       .filter((m) => m.generation === g)
       .sort((a, b) => a.id - b.id);
-    // 当前登录人所在辈分：先取出本人与配偶，其余成员照常排布后再把这一组追加到行末
+    // 当前登录人所在辈分：先取出本人与配偶，其余成员照常排布后再把这一组追加到行末。
+    // 若配偶在该行还有同父母的兄弟姐妹（而本人没有），把配偶排在本人前面，
+    // 避免把配偶与其兄弟姐妹隔开导致两家连线交叉。
     const clusterIds: number[] = [];
     const self = selfId != null ? byId.get(selfId) : undefined;
     if (self && self.generation === g) {
+      const partnerIds = (partnerOf.get(self.id) ?? []).filter((p) => {
+        const pm = byId.get(p);
+        return !!pm && pm.generation === g && p !== self.id;
+      });
+      const clusterMembers = new Set<number>([self.id, ...partnerIds]);
+      const parentKeyOf = (m: TreeMemberNode): string | null => {
+        const pids = [m.fatherMemberId, m.motherMemberId]
+          .filter((p): p is number => p != null && p !== m.id && byId.has(p) && placedX.has(p))
+          .filter((p, i, arr) => arr.indexOf(p) === i)
+          .sort((a, b) => a - b);
+        return pids.length > 0 ? pids.join("-") : null;
+      };
+      const hasSiblingInRow = (m: TreeMemberNode): boolean => {
+        const key = parentKeyOf(m);
+        if (!key) return false;
+        return inGenAll.some(
+          (o) => !clusterMembers.has(o.id) && parentKeyOf(o) === key
+        );
+      };
+      const spouseHasSibling = partnerIds.some((p) => hasSiblingInRow(byId.get(p)!));
+      if (partnerIds.length === 1 && spouseHasSibling && !hasSiblingInRow(self)) {
+        clusterIds.push(partnerIds[0]);
+      }
       clusterIds.push(self.id);
-      for (const partner of partnerOf.get(self.id) ?? []) {
-        const pm = byId.get(partner);
-        if (pm && pm.generation === g && !clusterIds.includes(partner)) {
-          clusterIds.push(partner);
-        }
+      for (const p of partnerIds) {
+        if (!clusterIds.includes(p)) clusterIds.push(p);
       }
     }
     const clusterSet = new Set(clusterIds);

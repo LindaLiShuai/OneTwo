@@ -271,6 +271,34 @@ describe("buildTreeLayout", () => {
     expect(layout.xOf.get(7)).toBe(192);
     expect(layout.xOf.get(9)).toBe(320);
   });
+
+  it("配偶与同辈兄弟姐妹同父母时，配偶排在本人前面避免交叉", () => {
+    // 李永光/谢世容 → 李将、李帅；张勇/王兰 → 张婷（本人，李帅配偶）
+    const members: TreeMemberNode[] = [
+      node(1, "父亲", -1, "male"),
+      node(2, "母亲", -1, "female"),
+      node(3, "父亲", -1, "male"),
+      node(4, "母亲", -1, "female"),
+      node(5, "配偶的兄弟", 0, "male", { fatherMemberId: 1, motherMemberId: 2 }),
+      node(6, "本人", 0, "female", { role: "owner", fatherMemberId: 3, motherMemberId: 4 }),
+      node(7, "配偶", 0, "male", { fatherMemberId: 1, motherMemberId: 2 }),
+    ];
+    const layout = buildTreeLayout(members, 6);
+    expect(layout.rows.map((r) => r.items.map((it) => it.id))).toEqual([
+      [1, 2, 3, 4],
+      [5, 7, 6],
+    ]);
+    expect(layout.xOf.get(1)).toBe(64);
+    expect(layout.xOf.get(2)).toBe(192);
+    expect(layout.xOf.get(3)).toBe(320);
+    expect(layout.xOf.get(4)).toBe(448);
+    expect(layout.xOf.get(5)).toBe(128);
+    expect(layout.xOf.get(7)).toBe(256);
+    expect(layout.xOf.get(6)).toBe(384);
+    // 本人位于张勇/王兰中点正下方，李永光/谢世容的两个儿子相邻
+    expect((layout.xOf.get(3)! + layout.xOf.get(4)!) / 2).toBe(layout.xOf.get(6));
+    expect(layout.xOf.get(7)! - layout.xOf.get(5)!).toBe(128);
+  });
 });
 
 describe("moveHorizontal", () => {
@@ -470,5 +498,31 @@ describe("buildConnectorPaths", () => {
       ])
     );
     expect(paths.orphanPaths).toEqual([]);
+  });
+
+  it("配偶与兄弟姐妹同父母时，两家父母连线范围互不重叠", () => {
+    const ns: TreeMemberNode[] = [
+      node(1, "父亲", -1, "male"),
+      node(2, "母亲", -1, "female"),
+      node(3, "父亲", -1, "male"),
+      node(4, "母亲", -1, "female"),
+      node(5, "配偶的兄弟", 0, "male", { fatherMemberId: 1, motherMemberId: 2 }),
+      node(6, "本人", 0, "female", { role: "owner", fatherMemberId: 3, motherMemberId: 4 }),
+      node(7, "配偶", 0, "male", { fatherMemberId: 1, motherMemberId: 2 }),
+    ];
+    const layout = buildTreeLayout(ns, 6);
+    const layoutRects = new Map<number, TreeRect>();
+    layout.rows.forEach((row, r) => {
+      for (const item of row.items) {
+        layoutRects.set(item.id, rect(item.x - TREE_CARD_WIDTH / 2, r * 160));
+      }
+    });
+    const paths = buildConnectorPaths(ns, layoutRects);
+    expect(paths.parentPaths).toEqual([
+      // 1、2 中点 128 → 5(128)、7(256)
+      "M 128 140 H 256 M 128 60 V 140 M 128 140 V 160 M 256 140 V 160",
+      // 3、4 中点 384 → 6(384)：垂直一线，与上一组无交集
+      "M 384 60 V 160",
+    ]);
   });
 });
