@@ -14,8 +14,10 @@ import { NoteEditor } from "@/components/note-editor";
 import { getDayData, getFoods, getGeneralDayData, getMemberPregnancySafe } from "@/lib/agg";
 import { addDays, fmtFullCn, isValidDateStr, todayStr, weekdayCn } from "@/lib/dates";
 import { gestAgeAt, monthOfDate } from "@/lib/gestation";
+import { getEnabledMetrics } from "@/lib/metrics";
 import { canWrite, requireView, type ViewContext } from "@/lib/session";
-import { Card, CardContent } from "@/components/ui/card";
+import { buttonVariants } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
 export async function generateMetadata({
   params,
@@ -56,11 +58,14 @@ async function DayContent({ params }: { params: Promise<{ date: string }> }) {
         <DateHeader date={date} today={today} />
         <Card>
           <CardContent className="p-5 text-sm text-muted-foreground">
-            成员「{target.name}」尚未建立孕期档案，无法记录。请联系主账号在
-            <Link href="/family" className="mx-1 text-primary underline-offset-2 hover:underline">
-              家庭
+            成员「{target.name}」使用孕期手记，但尚未建立孕期档案，无法记录。请前往
+            <Link
+              href={`/member/${target.id}`}
+              className="mx-1 text-primary underline-offset-2 hover:underline"
+            >
+              成员主页
             </Link>
-            中处理。
+            的「记录与权限」填写末次月经日期创建档案。
           </CardContent>
         </Card>
       </div>
@@ -227,11 +232,16 @@ async function GeneralDay({
   today: string;
 }) {
   const target = ctx.target;
-  const [{ record, medications }, canMetrics, canMeds] = await Promise.all([
+  const metrics = getEnabledMetrics(target);
+  const hasMetricsGroup = metrics.some((k) => k !== "medications");
+  const hasMeds = metrics.includes("medications");
+  const [{ record, medications }, canMetricsRaw, canMedsRaw] = await Promise.all([
     getGeneralDayData(target.id, date),
     canWrite(ctx, target, "general_metrics"),
     canWrite(ctx, target, "medications"),
   ]);
+  const canMetrics = hasMetricsGroup && canMetricsRaw;
+  const canMeds = hasMeds && canMedsRaw;
 
   const initial: GeneralMetricsStrings = {
     weightKg: record?.weightKg?.toString() ?? "",
@@ -260,7 +270,9 @@ async function GeneralDay({
             <span className="font-normal text-muted-foreground">{weekdayCn(date)}</span>
           </h1>
           <div className="mt-1.5 flex flex-wrap items-center justify-center gap-1.5">
-            <Badge variant="secondary">常规指标 · {target.name}</Badge>
+            <Badge variant="secondary">
+              {metrics.length === 0 ? "未设置记录项目" : "常规记录"} · {target.name}
+            </Badge>
             {date === today ? (
               <Badge>今天</Badge>
             ) : (
@@ -285,10 +297,44 @@ async function GeneralDay({
         </p>
       )}
 
-      <div key={date} className="grid items-start gap-4 lg:grid-cols-2">
-        <GeneralMetricsForm date={date} initial={initial} readOnly={!canMetrics} />
-        <MedicationsEditor date={date} medications={medications} readOnly={!canMeds} />
-      </div>
+      {metrics.length === 0 ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>尚未设置记录项目</CardTitle>
+            <CardDescription>{target.name} 还没有选择需要记录的项目</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3 text-sm text-muted-foreground">
+            <p>请先到成员主页的「记录与权限」中选择需要记录的项目，再回来记录。</p>
+            <Link
+              href={`/member/${target.id}`}
+              className={buttonVariants({ variant: "default", size: "sm" })}
+            >
+              去成员主页设置
+            </Link>
+          </CardContent>
+        </Card>
+      ) : (
+        <div
+          key={date}
+          className={
+            hasMetricsGroup && hasMeds
+              ? "grid items-start gap-4 lg:grid-cols-2"
+              : "grid items-start gap-4"
+          }
+        >
+          {hasMetricsGroup && (
+            <GeneralMetricsForm
+              date={date}
+              initial={initial}
+              readOnly={!canMetrics}
+              enabledMetrics={metrics}
+            />
+          )}
+          {hasMeds && (
+            <MedicationsEditor date={date} medications={medications} readOnly={!canMeds} />
+          )}
+        </div>
+      )}
 
       <p className="text-center text-xs text-muted-foreground">
         数据仅用于个人记录与回顾，不构成医疗建议。

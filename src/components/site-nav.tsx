@@ -5,10 +5,9 @@ import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 
 const items = [
-  { href: "/", label: "首页" },
+  { href: "/", label: "家族树" },
   { href: "/trends", label: "趋势" },
   { href: "/checkups", label: "产检" },
-  { href: "/family", label: "家庭" },
   { href: "/settings", label: "设置" },
 ];
 
@@ -22,7 +21,10 @@ function NavItems({ pathname }: { pathname: string | null }) {
     <nav className="flex items-center gap-1">
       {items.map((it) => {
         const active =
-          pathname != null && (it.href === "/" ? pathname === "/" : pathname.startsWith(it.href));
+          pathname != null &&
+          (it.href === "/"
+            ? pathname === "/" || pathname.startsWith("/member")
+            : pathname.startsWith(it.href));
         return (
           <Link
             key={it.href}

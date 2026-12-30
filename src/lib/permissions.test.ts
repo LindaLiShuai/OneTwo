@@ -7,7 +7,9 @@ import {
   PERMS,
   RELATIONS,
   isModulePermission,
+  normalizeAccessSettings,
   permsForModule,
+  unionViewerIds,
 } from "./permissions";
 
 describe("permissions matrix", () => {
@@ -79,5 +81,81 @@ describe("family tree metadata", () => {
     expect(RELATIONS.find((r) => r.label === "母亲")?.generation).toBe(-1);
     expect(RELATIONS.find((r) => r.label === "配偶")?.generation).toBe(0);
     expect(RELATIONS.find((r) => r.label === "女儿")?.generation).toBe(1);
+  });
+});
+
+describe("unionViewerIds", () => {
+  it("merges viewers and write grantees without duplicates", () => {
+    expect(
+      unionViewerIds([11, 12], {
+        day_metrics: [12, 13],
+        summaries: [14],
+      })
+    ).toEqual([11, 12, 13, 14]);
+  });
+
+  it("ignores non-integer ids and handles empty input", () => {
+    expect(unionViewerIds(undefined, undefined)).toEqual([]);
+    expect(unionViewerIds([1.5, Number.NaN], { meals: [8, 8] })).toEqual([8]);
+  });
+});
+
+describe("normalizeAccessSettings", () => {
+  const valid = new Set([2, 3, 4]);
+  const perms = ["day_metrics", "meals"];
+
+  it("drops invalid viewers and only keeps allowed perms", () => {
+    const result = normalizeAccessSettings(
+      {
+        viewers: [2, 2, 99, 3.5],
+        grants: {
+          day_metrics: [3, 99],
+          meals: [2],
+          summaries: [4],
+        },
+      },
+      valid,
+      perms
+    );
+    expect(result).toEqual({
+      viewers: [2, 3],
+      grants: { day_metrics: [3], meals: [2] },
+    });
+  });
+
+  it("makes every write grantee visible automatically", () => {
+    const result = normalizeAccessSettings(
+      { viewers: [2], grants: { day_metrics: [2, 4, 4], meals: [4] } },
+      valid,
+      perms
+    );
+    expect(result).toEqual({
+      viewers: [2, 4],
+      grants: { day_metrics: [2, 4], meals: [4] },
+    });
+  });
+
+  it("drops write grants when the grantee list is cleared", () => {
+    const result = normalizeAccessSettings(
+      { viewers: [2], grants: { day_metrics: [], meals: [2] } },
+      valid,
+      perms
+    );
+    expect(result).toEqual({
+      viewers: [2],
+      grants: { meals: [2] },
+    });
+  });
+
+  it("supports payloads that only send grants", () => {
+    const result = normalizeAccessSettings(
+      { grants: { meals: [2, 3] } },
+      valid,
+      perms
+    );
+    expect(result).toEqual({
+      viewers: [2, 3],
+      grants: { meals: [2, 3] },
+    });
   });
 });

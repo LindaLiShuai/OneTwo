@@ -8,10 +8,10 @@ export async function GET() {
   if (!user.idcardHash) return Response.json({ error: "请先补全身份证号" }, { status: 403 });
   const member = await getMemberByUserId(user.id);
   if (!member || member.role !== "owner") {
-    return Response.json({ error: "仅主账号可以导出全家数据" }, { status: 403 });
+    return Response.json({ error: "仅主账号可以导出家庭数据" }, { status: 403 });
   }
 
-  const data = await buildFamilyExport();
+  const data = await buildFamilyExport(member.id, user.id);
   return new Response(JSON.stringify(data, null, 2), {
     headers: {
       "Content-Type": "application/json; charset=utf-8",

@@ -13,6 +13,7 @@ import {
 } from "recharts";
 import { BP_WARN_DIASTOLIC, BP_WARN_SYSTOLIC } from "@/lib/constants";
 import type { GeneralTrendsData } from "@/lib/agg";
+import type { GeneralMetricKey } from "@/lib/metrics";
 
 const fmtDate = (d: string) => d.slice(5).replace("-", "/");
 const axisStyle = { fontSize: 11 };
@@ -53,7 +54,13 @@ function Empty({ text }: { text: string }) {
 
 const QUALITY_NAME: Record<number, string> = { 1: "差", 2: "一般", 3: "好" };
 
-export function GeneralTrendsCharts({ data }: { data: GeneralTrendsData }) {
+export function GeneralTrendsCharts({
+  data,
+  enabledMetrics,
+}: {
+  data: GeneralTrendsData;
+  enabledMetrics: readonly GeneralMetricKey[];
+}) {
   const {
     weightPoints,
     bpPoints,
@@ -63,9 +70,11 @@ export function GeneralTrendsCharts({ data }: { data: GeneralTrendsData }) {
     spo2Points,
     sleepPoints,
   } = data;
+  const has = (k: GeneralMetricKey) => enabledMetrics.includes(k);
 
   return (
     <div className="grid gap-4 lg:grid-cols-2">
+      {has("weight") && (
       <ChartBox title="体重 (kg)" desc="按日期记录体重变化">
         {weightPoints.length === 0 ? (
           <Empty text="暂无体重数据" />
@@ -88,7 +97,9 @@ export function GeneralTrendsCharts({ data }: { data: GeneralTrendsData }) {
           </ResponsiveContainer>
         )}
       </ChartBox>
+      )}
 
+      {has("bp") && (
       <ChartBox
         title="血压 (mmHg)"
         desc={`虚线为警戒值 ${BP_WARN_SYSTOLIC}/${BP_WARN_DIASTOLIC}，达到或超过请咨询医生`}
@@ -111,7 +122,9 @@ export function GeneralTrendsCharts({ data }: { data: GeneralTrendsData }) {
           </ResponsiveContainer>
         )}
       </ChartBox>
+      )}
 
+      {has("glucose") && (
       <ChartBox title="血糖 (mmol/L)" desc="空腹与餐后血糖记录">
         {glucosePoints.length === 0 ? (
           <Empty text="暂无血糖数据" />
@@ -145,7 +158,9 @@ export function GeneralTrendsCharts({ data }: { data: GeneralTrendsData }) {
           </ResponsiveContainer>
         )}
       </ChartBox>
+      )}
 
+      {has("heartRate") && (
       <ChartBox title="心率 (次/分)" desc="静息或日常测量的心率">
         {heartRatePoints.length === 0 ? (
           <Empty text="暂无心率数据" />
@@ -168,7 +183,9 @@ export function GeneralTrendsCharts({ data }: { data: GeneralTrendsData }) {
           </ResponsiveContainer>
         )}
       </ChartBox>
+      )}
 
+      {has("temperature") && (
       <ChartBox title="体温 (℃)" desc="日常体温记录">
         {temperaturePoints.length === 0 ? (
           <Empty text="暂无体温数据" />
@@ -191,7 +208,9 @@ export function GeneralTrendsCharts({ data }: { data: GeneralTrendsData }) {
           </ResponsiveContainer>
         )}
       </ChartBox>
+      )}
 
+      {has("spo2") && (
       <ChartBox title="血氧饱和度 (%)" desc="指夹式血氧仪测量结果">
         {spo2Points.length === 0 ? (
           <Empty text="暂无血氧数据" />
@@ -214,7 +233,9 @@ export function GeneralTrendsCharts({ data }: { data: GeneralTrendsData }) {
           </ResponsiveContainer>
         )}
       </ChartBox>
+      )}
 
+      {has("sleep") && (
       <ChartBox title="睡眠 (小时)" desc="每日睡眠时长，提示框内标注睡眠质量">
         {sleepPoints.length === 0 ? (
           <Empty text="暂无睡眠数据" />
@@ -249,6 +270,7 @@ export function GeneralTrendsCharts({ data }: { data: GeneralTrendsData }) {
           </ResponsiveContainer>
         )}
       </ChartBox>
+      )}
     </div>
   );
 }

@@ -12,6 +12,7 @@ import type {
   Pregnancy,
 } from "@/db/schema";
 import { addDays, eachDay } from "./dates";
+import { effectiveLunarBirthday } from "./birthday";
 import {
   MAX_WEEK,
   calcEdd,
@@ -27,6 +28,11 @@ import {
 } from "./gestation";
 import { BP_WARN_DIASTOLIC, BP_WARN_SYSTOLIC, NUTRIENTS } from "./constants";
 import { formatAge, relationToViewer } from "./kinship";
+import {
+  getEnabledMetrics,
+  hasEnabledGeneralContent,
+  type GeneralMetricKey,
+} from "./metrics";
 import { bmiOf, categoryOfBmi, weightGainBand, type WeightCategory } from "./weight";
 import { round1 } from "./utils";
 
@@ -887,10 +893,13 @@ export interface GeneralHomeData {
 
 export async function getGeneralHomeData(
   memberId: number,
-  today: string
+  today: string,
+  metrics: readonly GeneralMetricKey[]
 ): Promise<GeneralHomeData> {
   const db = getDb();
   const weekStart = addDays(today, -6);
+  const enabled = new Set<GeneralMetricKey>(metrics);
+  const hasMetricsGroup = metrics.some((k) => k !== "medications");
   const [recordRows, meds, medsToday] = await Promise.all([
     db
       .select()
@@ -907,24 +916,29 @@ export async function getGeneralHomeData(
       .where(and(eq(t.medications.memberId, memberId), eq(t.medications.date, today)))
       .orderBy(asc(t.medications.time), asc(t.medications.id)),
   ]);
-  const contentRows = recordRows.filter(hasGeneralContent);
+  const contentRows = hasMetricsGroup
+    ? recordRows.filter((r) => hasEnabledGeneralContent(r, metrics))
+    : [];
   const todayRecord = contentRows.find((r) => r.date === today) ?? null;
   let lastWeight: GeneralHomeData["lastWeight"] = null;
   let lastBp: GeneralHomeData["lastBp"] = null;
   for (const r of contentRows) {
-    if (r.weightKg != null) lastWeight = { date: r.date, value: r.weightKg };
-    if (r.bpSystolic != null && r.bpDiastolic != null) {
+    if (enabled.has("weight") && r.weightKg != null) {
+      lastWeight = { date: r.date, value: r.weightKg };
+    }
+    if (enabled.has("bp") && r.bpSystolic != null && r.bpDiastolic != null) {
       lastBp = { date: r.date, sys: r.bpSystolic, dia: r.bpDiastolic };
     }
   }
+  const medsEnabled = enabled.has("medications");
   return {
     todayRecord,
-    todayMeds: medsToday as Medication[],
+    todayMeds: medsEnabled ? (medsToday as Medication[]) : [],
     recordedDays7: contentRows.filter((r) => r.date >= weekStart && r.date <= today).length,
     lastWeight,
     lastBp,
     totalRecords: contentRows.length,
-    totalMeds: meds.length,
+    totalMeds: medsEnabled ? meds.length : 0,
   };
 }
 
@@ -940,10 +954,21 @@ export interface FamilyMemberView {
   role: string;
   gender: string | null;
   birthDate: string | null;
+  /** 农历生日（未存时读取回退为按阳历换算的值） */
+  lunarBirthMonth: number | null;
+  lunarBirthDay: number | null;
+  lunarBirthIsLeap: boolean;
   avatarVersion: number | null;
   idcardMasked: string | null;
   phoneMasked: string | null;
   emailMasked: string | null;
+  fatherMemberId: number | null;
+  motherMemberId: number | null;
+  spouseMemberId: number | null;
+  /** 常规成员已启用的记录项目 key；空数组表示未设置 */
+  enabledMetrics: GeneralMetricKey[];
+  /** 可查看该成员全部已启用记录的成员 userId 列表（含代记人，可写自动包含可见） */
+  viewers: number[];
   /** 权限项 key → 被授权代记的家庭成员 userId 列表 */
   grants: Record<string, number[]>;
 }
@@ -972,9 +997,10 @@ export async function getMemberPregnancySafe(
 
 export async function getFamilyMembersWithGrants(): Promise<FamilyMemberView[]> {
   const db = getDb();
-  const [members, grantRows, userRows] = await Promise.all([
+  const [members, grantRows, viewRows, userRows] = await Promise.all([
     db.select().from(t.familyMembers).orderBy(asc(t.familyMembers.id)),
     db.select().from(t.moduleGrants),
+    db.select().from(t.memberViewGrants),
     db
       .select({
         id: t.users.id,
@@ -986,13 +1012,22 @@ export async function getFamilyMembersWithGrants(): Promise<FamilyMemberView[]> 
   ]);
   const userById = new Map(userRows.map((u) => [u.id, u]));
   const grantsByTarget = new Map<number, Record<string, number[]>>();
+  const viewersByTarget = new Map<number, Set<number>>();
+  const addViewer = (targetId: number, userId: number) => {
+    let set = viewersByTarget.get(targetId);
+    if (!set) viewersByTarget.set(targetId, (set = new Set()));
+    set.add(userId);
+  };
   for (const g of grantRows) {
     const rec = grantsByTarget.get(g.targetMemberId) ?? {};
     (rec[g.module] ??= []).push(g.granteeUserId);
     grantsByTarget.set(g.targetMemberId, rec);
+    addViewer(g.targetMemberId, g.granteeUserId);
   }
+  for (const v of viewRows) addViewer(v.targetMemberId, v.granteeUserId);
   return members.map((m) => {
     const u = userById.get(m.userId);
+    const lunar = effectiveLunarBirthday(m);
     return {
       id: m.id,
       userId: m.userId,
@@ -1003,10 +1038,18 @@ export async function getFamilyMembersWithGrants(): Promise<FamilyMemberView[]> 
       role: m.role,
       gender: m.gender,
       birthDate: m.birthDate,
+      lunarBirthMonth: lunar?.month ?? null,
+      lunarBirthDay: lunar?.day ?? null,
+      lunarBirthIsLeap: lunar?.isLeap ?? false,
       avatarVersion: m.avatarUpdatedAt ? m.avatarUpdatedAt.getTime() : null,
       idcardMasked: u?.idcard ?? null,
       phoneMasked: u?.phone ?? null,
       emailMasked: u?.email ?? null,
+      fatherMemberId: m.fatherMemberId,
+      motherMemberId: m.motherMemberId,
+      spouseMemberId: m.spouseMemberId,
+      enabledMetrics: getEnabledMetrics(m),
+      viewers: Array.from(viewersByTarget.get(m.id) ?? []),
       grants: grantsByTarget.get(m.id) ?? {},
     };
   });
@@ -1021,13 +1064,24 @@ export interface FamilyMemberOverview {
   module: string;
   role: string;
   gender: string | null;
+  birthDate: string | null;
+  lunarBirthMonth: number | null;
+  lunarBirthDay: number | null;
+  lunarBirthIsLeap: boolean;
   avatarVersion: number | null;
+  fatherMemberId: number | null;
+  motherMemberId: number | null;
+  spouseMemberId: number | null;
+  /** 常规成员已启用的记录项目 key；空数组表示未设置 */
+  enabledMetrics: GeneralMetricKey[];
   isSelf: boolean;
   isTarget: boolean;
   /** 相对当前登录人的称谓（如 父亲 / 姐妹 / 配偶的兄弟 / 我） */
   kinLabel: string;
   /** 年龄展示（如 36 岁 / 8 个月），未填出生日期为 null */
   age: string | null;
+  /** 当前登录人是否有权查看该成员的记录（本人或被授予可见/代记） */
+  canView: boolean;
   todayRecorded: boolean;
   todayLine: string;
   subtitle: string;
@@ -1039,16 +1093,19 @@ export async function getFamilyOverviews(
   today: string
 ): Promise<FamilyMemberOverview[]> {
   const db = getDb();
-  const [members, pregnancies, todayDayRecords, todayGeneral, todayMeds] = await Promise.all([
-    db.select().from(t.familyMembers).orderBy(asc(t.familyMembers.id)),
-    db.select().from(t.pregnancies),
-    db
-      .select({ pregnancyId: t.dayRecords.pregnancyId })
-      .from(t.dayRecords)
-      .where(eq(t.dayRecords.date, today)),
-    db.select().from(t.generalRecords).where(eq(t.generalRecords.date, today)),
-    db.select().from(t.medications).where(eq(t.medications.date, today)),
-  ]);
+  const [members, pregnancies, todayDayRecords, todayGeneral, todayMeds, viewRows, writeRows] =
+    await Promise.all([
+      db.select().from(t.familyMembers).orderBy(asc(t.familyMembers.id)),
+      db.select().from(t.pregnancies),
+      db
+        .select({ pregnancyId: t.dayRecords.pregnancyId })
+        .from(t.dayRecords)
+        .where(eq(t.dayRecords.date, today)),
+      db.select().from(t.generalRecords).where(eq(t.generalRecords.date, today)),
+      db.select().from(t.medications).where(eq(t.medications.date, today)),
+      db.select().from(t.memberViewGrants),
+      db.select().from(t.moduleGrants),
+    ]);
   const pregById = new Map(pregnancies.map((p) => [p.id, p]));
   const pregByUser = new Map<number, Pregnancy>();
   for (const p of pregnancies) if (!pregByUser.has(p.userId)) pregByUser.set(p.userId, p);
@@ -1060,12 +1117,17 @@ export async function getFamilyOverviews(
   }
   const viewer = members.find((m) => m.id === viewerMemberId) ?? null;
   const owner = members.find((m) => m.role === "owner") ?? null;
+  const viewerUserId = viewer?.userId ?? -1;
+  const viewable = new Set<number>([viewerMemberId]);
+  for (const v of viewRows) if (v.granteeUserId === viewerUserId) viewable.add(v.targetMemberId);
+  for (const g of writeRows) if (g.granteeUserId === viewerUserId) viewable.add(g.targetMemberId);
 
   return members.map((m) => {
+    const canView = viewable.has(m.id);
     let subtitle = "常规指标";
     let todayLine = "今日未记录";
     let todayRecorded = false;
-    if (m.module === "pregnancy") {
+    if (canView && m.module === "pregnancy") {
       const p = (m.pregnancyId ? pregById.get(m.pregnancyId) : undefined) ?? pregByUser.get(m.userId) ?? null;
       if (!p) {
         subtitle = "未建立孕期档案";
@@ -1076,12 +1138,26 @@ export async function getFamilyOverviews(
         todayRecorded = recordedPreg.has(p.id);
         todayLine = todayRecorded ? "今日已记录" : "今日未记录";
       }
+    } else if (canView) {
+      const metrics = getEnabledMetrics(m);
+      if (metrics.length === 0) {
+        subtitle = "未设置记录项目";
+        todayLine = "未设置记录项目";
+      } else {
+        const hasMetricsGroup = metrics.some((k) => k !== "medications");
+        const rec = generalByMember.get(m.id);
+        const metricContent =
+          hasMetricsGroup && rec ? hasEnabledGeneralContent(rec, metrics) : false;
+        const medCount = metrics.includes("medications")
+          ? (medCountByMember.get(m.id) ?? 0)
+          : 0;
+        todayRecorded = metricContent || medCount > 0;
+        if (medCount > 0) todayLine = `今日用药 ${medCount} 次`;
+        else if (todayRecorded) todayLine = "今日已记录指标";
+      }
     } else {
-      const rec = generalByMember.get(m.id);
-      const medCount = medCountByMember.get(m.id) ?? 0;
-      todayRecorded = (rec ? hasGeneralContent(rec) : false) || medCount > 0;
-      if (medCount > 0) todayLine = `今日用药 ${medCount} 次`;
-      else if (todayRecorded) todayLine = "今日已记录指标";
+      subtitle = "";
+      todayLine = "仅本人可见";
     }
     return {
       id: m.id,
@@ -1092,11 +1168,20 @@ export async function getFamilyOverviews(
       module: m.module,
       role: m.role,
       gender: m.gender,
+      birthDate: m.birthDate,
+      lunarBirthMonth: m.lunarBirthMonth,
+      lunarBirthDay: m.lunarBirthDay,
+      lunarBirthIsLeap: m.lunarBirthIsLeap,
       avatarVersion: m.avatarUpdatedAt ? m.avatarUpdatedAt.getTime() : null,
+      fatherMemberId: m.fatherMemberId,
+      motherMemberId: m.motherMemberId,
+      spouseMemberId: m.spouseMemberId,
+      enabledMetrics: canView ? getEnabledMetrics(m) : [],
       isSelf: m.id === viewerMemberId,
       isTarget: m.id === targetId,
       kinLabel: viewer ? relationToViewer(viewer, m, owner?.gender) : m.relation,
       age: formatAge(m.birthDate, today),
+      canView,
       todayRecorded,
       todayLine,
       subtitle,
@@ -1106,9 +1191,12 @@ export async function getFamilyOverviews(
 
 /* ---------------------------- 全家数据导出 ---------------------------- */
 
-export async function buildFamilyExport() {
+export async function buildFamilyExport(
+  viewerMemberId: number,
+  viewerUserId: number
+) {
   const db = getDb();
-  const [members, userRows] = await Promise.all([
+  const [members, userRows, viewRows, writeRows] = await Promise.all([
     db.select().from(t.familyMembers).orderBy(asc(t.familyMembers.id)),
     db
       .select({
@@ -1119,10 +1207,16 @@ export async function buildFamilyExport() {
         displayName: t.users.displayName,
       })
       .from(t.users),
+    db.select().from(t.memberViewGrants),
+    db.select().from(t.moduleGrants),
   ]);
   const userMap = new Map(userRows.map((u) => [u.id, u]));
+  const visible = new Set<number>([viewerMemberId]);
+  for (const v of viewRows) if (v.granteeUserId === viewerUserId) visible.add(v.targetMemberId);
+  for (const g of writeRows) if (g.granteeUserId === viewerUserId) visible.add(g.targetMemberId);
   const out: Record<string, unknown>[] = [];
   for (const m of members) {
+    if (!visible.has(m.id)) continue;
     const u = userMap.get(m.userId);
     const base = {
       id: m.id,
@@ -1133,6 +1227,10 @@ export async function buildFamilyExport() {
       role: m.role,
       gender: m.gender,
       birthDate: m.birthDate,
+      fatherMemberId: m.fatherMemberId,
+      motherMemberId: m.motherMemberId,
+      spouseMemberId: m.spouseMemberId,
+      enabledMetrics: getEnabledMetrics(m),
       account: {
         idcardMasked: u?.idcard ?? "",
         phoneMasked: u?.phone ?? null,

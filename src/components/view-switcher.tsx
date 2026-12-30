@@ -1,7 +1,7 @@
 "use client";
 
 import { useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { setViewTarget } from "@/actions/view";
 import { Select } from "@/components/ui/field";
 
@@ -21,7 +21,11 @@ export function ViewSwitcher({
 }) {
   const [pending, startTransition] = useTransition();
   const router = useRouter();
+  const pathname = usePathname();
   if (members.length <= 1) return null;
+  // 家族树首页本身就是按成员进入的主入口，不再显示顶部切换器
+  if (pathname === "/") return null;
+  const onMemberPage = pathname != null && pathname.startsWith("/member/");
   return (
     <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
       <span className="hidden sm:inline">当前查看</span>
@@ -35,7 +39,8 @@ export function ViewSwitcher({
           if (!Number.isInteger(id) || id === currentId) return;
           startTransition(async () => {
             await setViewTarget(id);
-            router.refresh();
+            if (onMemberPage) router.push(`/member/${id}`);
+            else router.refresh();
           });
         }}
       >

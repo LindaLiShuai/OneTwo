@@ -63,6 +63,38 @@ export function PageSkeleton() {
   );
 }
 
+export function FamilyTreeSkeleton() {
+  return (
+    <div
+      className="flex flex-1 flex-col gap-6 p-4 pt-16 sm:p-6 sm:pt-16"
+      role="status"
+      aria-label="加载中"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <Skeleton className="h-6 w-36" />
+        <Skeleton className="h-8 w-24 rounded-lg" />
+      </div>
+      <div className="flex flex-1 flex-col items-center justify-center gap-8 py-6">
+        {[3, 4, 3].map((count, row) => (
+          <div key={row} className="flex gap-4">
+            {Array.from({ length: count }).map((_, i) => (
+              <div
+                key={i}
+                className="flex w-28 flex-col items-center gap-2 rounded-xl border border-border bg-card px-2 py-2.5"
+              >
+                <Skeleton className="size-12 rounded-full" />
+                <Skeleton className="h-4 w-14" />
+                <Skeleton className="h-3 w-10" />
+                <Skeleton className="h-3 w-16" />
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function DashboardSkeleton() {
   return (
     <div className="space-y-4" role="status" aria-label="加载中">

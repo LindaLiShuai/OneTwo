@@ -3,6 +3,11 @@
 import { useActionState, useState } from "react";
 import { completeIdcardAction, loginAction, logoutAction, setupAction } from "@/actions/auth";
 import { AvatarPicker } from "@/components/avatar-picker";
+import {
+  BirthdayFieldset,
+  useBirthdayFields,
+  type BirthdayFieldState,
+} from "@/components/birthday-fields";
 import { Button } from "@/components/ui/button";
 import { Input, Label, Select } from "@/components/ui/field";
 import { addDays, isValidDateStr } from "@/lib/dates";
@@ -42,8 +47,15 @@ export function LoginForm() {
   );
 }
 
-export function SetupForm({ today }: { today: string }) {
+export function SetupForm({
+  today,
+  requireSetupToken = false,
+}: {
+  today: string;
+  requireSetupToken?: boolean;
+}) {
   const [state, action, pending] = useActionState(setupAction, null);
+  const [setupToken, setSetupToken] = useState("");
   const [idcard, setIdcard] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
@@ -56,7 +68,13 @@ export function SetupForm({ today }: { today: string }) {
   const [lmp, setLmp] = useState("");
   const [eddInput, setEddInput] = useState("");
   const [gender, setGender] = useState("");
-  const [birthDate, setBirthDate] = useState("");
+  const [birthdayInitial] = useState<BirthdayFieldState>({
+    birthDate: "",
+    lunarMonth: "",
+    lunarDay: "",
+    lunarLeap: false,
+  });
+  const birthday = useBirthdayFields(birthdayInitial, today);
   const [avatar, setAvatar] = useState<string | null | undefined>(undefined);
   const [clientError, setClientError] = useState<string | null>(null);
 
@@ -85,6 +103,24 @@ export function SetupForm({ today }: { today: string }) {
         setClientError(null);
       }}
     >
+      {requireSetupToken && (
+        <div className="space-y-1.5 rounded-lg border border-warning/40 bg-warning/10 p-3">
+          <Label htmlFor="setupToken">初始化令牌</Label>
+          <Input
+            id="setupToken"
+            name="setupToken"
+            type="password"
+            required
+            autoComplete="off"
+            placeholder="填写服务器环境变量 SETUP_TOKEN 中的值"
+            value={setupToken}
+            onChange={(e) => setSetupToken(e.target.value)}
+          />
+          <p className="text-xs text-muted-foreground">
+            首次初始化需要验证部署时设置的 SETUP_TOKEN，初始化完成后可从服务器环境变量中移除。
+          </p>
+        </div>
+      )}
       <AvatarPicker
         name={memberName || displayName || "我"}
         gender={gender}
@@ -104,7 +140,11 @@ export function SetupForm({ today }: { today: string }) {
             autoComplete="off"
             placeholder="18 位身份证号"
             value={idcard}
-            onChange={(e) => setIdcard(e.target.value)}
+            onChange={(e) => {
+              const v = e.target.value;
+              setIdcard(v);
+              birthday.applyIdCard(v);
+            }}
           />
         </div>
         <div className="space-y-1.5">
@@ -168,17 +208,17 @@ export function SetupForm({ today }: { today: string }) {
             <option value="female">女</option>
           </Select>
         </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="birthDate">出生日期（可选，用于展示年龄）</Label>
-          <Input
-            id="birthDate"
-            name="birthDate"
-            type="date"
-            max={today}
-            value={birthDate}
-            onChange={(e) => setBirthDate(e.target.value)}
-          />
-        </div>
+        <BirthdayFieldset
+          idPrefix="setup"
+          today={today}
+          fields={birthday.fields}
+          onBirthDateChange={birthday.setBirthDate}
+          onLunarMonthChange={birthday.setLunarMonth}
+          onLunarDayChange={birthday.setLunarDay}
+          onLunarLeapChange={birthday.setLunarLeap}
+          disabled={pending}
+          hint="输入身份证号会自动回填阳历与农历生日，也可分别手动修改"
+        />
         <div className="space-y-1.5">
           <Label htmlFor="module">使用的模块</Label>
           <Select
@@ -284,7 +324,7 @@ export function SetupForm({ today }: { today: string }) {
         {pending ? "正在创建…" : "创建主账号并开始"}
       </Button>
       <p className="text-center text-xs text-muted-foreground">
-        主账号创建后可登录，并在「家庭」中为家人创建成员账号、分配模块与代记权限。
+        主账号创建后可登录，在家族树中右键（触屏长按）成员卡片即可添加父母、配偶、兄弟姐妹或子女；各成员的记录项目与可见/代记权限在成员主页的「记录与权限」中配置。
       </p>
     </form>
   );
@@ -324,7 +364,7 @@ export function CompleteIdcardForm({
             placeholder="18 位身份证号"
           />
           <p className="text-xs text-muted-foreground">
-            为便于家庭成员身份管理，请先补填身份证号后继续使用。身份证号仅以哈希形式保存，界面只展示脱敏号码（如 110***********123X）。
+            为便于家庭成员身份管理，请先补填身份证号后继续使用。身份证号仅以哈希形式保存，界面只展示脱敏号码（如 110***********123X）。保存后，身份证号中的出生日期会自动回填为阳历与农历生日，之后可在「设置 - 个人资料」中手动修改。
           </p>
         </div>
         {state?.error && <p className="text-sm text-destructive">{state.error}</p>}

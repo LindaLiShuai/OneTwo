@@ -53,11 +53,11 @@ pnpm dev
 前置：一台有公网 IP 的 Linux 服务器，已安装 Docker 与 Docker Compose 插件；域名 A 记录指向该服务器；防火墙放行 80/443 端口。
 
 ```bash
-cp .env.example .env    # 编辑：DOMAIN、POSTGRES_PASSWORD、AUTH_SECRET（openssl rand -hex 32）、APP_TIMEZONE
+cp .env.example .env    # 编辑：DOMAIN、POSTGRES_PASSWORD、AUTH_SECRET（openssl rand -hex 32）、SETUP_TOKEN（openssl rand -hex 24）、APP_TIMEZONE
 docker compose up -d --build
 ```
 
-首次访问 `https://你的域名` 进入 `/setup` 创建账号即可。之后手机、电脑都通过同一地址登录。
+首次访问 `https://你的域名` 进入 `/setup`，填写 `.env` 中设置的 `SETUP_TOKEN` 后创建主账号即可。初始化完成后可从 `.env` 移除 `SETUP_TOKEN` 并重启应用；已初始化的环境无需该项。之后手机、电脑都通过同一地址登录。
 
 - **更新代码**：拉取新代码后重新执行 `docker compose up -d --build`（migrate 会自动应用新增迁移）
 - **数据备份**：数据在 `pgdata` 卷中，可 `docker compose exec db pg_dump -U pregnancy pregnancy > backup.sql`；也可在应用「设置 → 数据导出」下载 JSON
@@ -69,6 +69,7 @@ docker compose up -d --build
 | 变量 | 说明 | 默认 |
 | --- | --- | --- |
 | `AUTH_SECRET` | 会话签名密钥（必填） | — |
+| `SETUP_TOKEN` | 首次 `/setup` 初始化令牌；生产环境未设置时拒绝初始化，本地开发可不设置 | — |
 | `APP_TIMEZONE` | 决定「今天」的时区 | `Asia/Shanghai` |
 | `DATABASE_URL` | PostgreSQL 连接串；不设置时开发模式使用内嵌 PGlite | 本地 PGlite |
 | `COOKIE_SECURE` | 覆盖会话 Cookie 的 Secure 属性 | 生产 `true` / 开发 `false` |

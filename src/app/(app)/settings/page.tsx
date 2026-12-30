@@ -14,6 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { getMemberPregnancySafe } from "@/lib/agg";
+import { effectiveLunarBirthday } from "@/lib/birthday";
 import { todayStr } from "@/lib/dates";
 import { requireViewer } from "@/lib/session";
 
@@ -32,6 +33,8 @@ export default function SettingsPage() {
 
 async function SettingsContent() {
   const { user, member, isOwner } = await requireViewer();
+  const today = todayStr();
+  const lunar = effectiveLunarBirthday(member);
   const pregnancy =
     member.module === "pregnancy" ? await getMemberPregnancySafe(member) : null;
 
@@ -41,7 +44,7 @@ async function SettingsContent() {
         <CardHeader>
           <CardTitle>个人资料</CardTitle>
           <CardDescription>
-            头像、姓名、性别与出生日期会展示在家族树中；老人与孩子建议由主账号在「家庭」中维护
+            头像、姓名、性别与阳历/农历生日会展示在家族树中；老人与孩子可由主账号在家族树中右键（触屏长按）成员卡片，选择「管理该成员」维护
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -51,11 +54,14 @@ async function SettingsContent() {
             avatarVersion={
               member.avatarUpdatedAt ? member.avatarUpdatedAt.getTime() : null
             }
-            today={todayStr()}
+            today={today}
             initial={{
               name: member.name,
               gender: member.gender ?? "",
               birthDate: member.birthDate ?? "",
+              lunarBirthMonth: lunar ? String(lunar.month) : "",
+              lunarBirthDay: lunar ? String(lunar.day) : "",
+              lunarBirthIsLeap: lunar?.isLeap ?? false,
             }}
           />
         </CardContent>
@@ -70,7 +76,7 @@ async function SettingsContent() {
           <CardContent>
             {pregnancy ? (
               <ProfileForm
-                today={todayStr()}
+                today={today}
                 isNew={false}
                 initial={{
                   nickname: pregnancy.nickname ?? "",
@@ -81,11 +87,14 @@ async function SettingsContent() {
               />
             ) : (
               <p className="text-sm text-muted-foreground">
-                尚未建立孕期档案，请联系主账号在
-                <Link href="/family" className="mx-1 text-primary underline-offset-2 hover:underline">
-                  家庭
+                尚未建立孕期档案。请前往
+                <Link
+                  href={`/member/${member.id}`}
+                  className="mx-1 text-primary underline-offset-2 hover:underline"
+                >
+                  成员主页
                 </Link>
-                中处理。
+                的「记录与权限」填写末次月经日期并保存，即可创建档案。
               </p>
             )}
           </CardContent>
@@ -121,12 +130,12 @@ async function SettingsContent() {
             <PasswordForm />
           </div>
           {isOwner && (
-            <p className="text-xs text-muted-foreground">
-              创建/管理家庭成员账号与分配模块权限，请前往
-              <Link href="/family" className="mx-1 text-primary underline-offset-2 hover:underline">
-                家庭
+            <p className="text-xs leading-5 text-muted-foreground">
+              添加成员或维护成员资料，请在
+              <Link href="/" className="mx-1 text-primary underline-offset-2 hover:underline">
+                家族树
               </Link>
-              页。
+              中右键（触屏长按）成员卡片操作；各成员的记录项目与可见/代记权限，请在对应成员主页的「记录与权限」中配置。
             </p>
           )}
           <div className="border-t border-border/70 pt-4">
@@ -145,13 +154,13 @@ async function SettingsContent() {
           <CardHeader>
             <CardTitle>数据导出</CardTitle>
             <CardDescription>
-              导出全家所有成员的记录（JSON 格式），可用于备份或就诊前整理
+              导出你有权查看的成员的记录（JSON 格式），可用于备份或就诊前整理；默认仅包含你本人，如需包含其他成员，请先由对方在「记录与权限」中授予可见权限。
             </CardDescription>
           </CardHeader>
           <CardContent>
             <a href="/api/export" className={buttonVariants({ variant: "outline" })}>
               <Download className="size-4" />
-              下载全家 JSON 备份
+              下载可查看成员的 JSON 备份
             </a>
           </CardContent>
         </Card>

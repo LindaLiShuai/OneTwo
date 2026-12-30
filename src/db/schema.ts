@@ -4,12 +4,14 @@ import {
   date,
   index,
   integer,
+  jsonb,
   pgTable,
   real,
   serial,
   text,
   timestamp,
   uniqueIndex,
+  type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 
 export const users = pgTable("users", {
@@ -27,6 +29,8 @@ export const users = pgTable("users", {
   /** 脱敏后的邮箱，仅用于界面展示 */
   emailMasked: text("email_masked"),
   passwordHash: text("password_hash").notNull(),
+  /** 会话版本：修改或重置密码时自增，使旧登录令牌立即失效 */
+  sessionVersion: integer("session_version").notNull().default(0),
   displayName: text("display_name"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -175,31 +179,62 @@ export const periodSummaries = pgTable(
   ]
 );
 
-export const familyMembers = pgTable("family_members", {
-  id: serial("id").primaryKey(),
-  userId: integer("user_id")
-    .notNull()
-    .unique()
-    .references(() => users.id, { onDelete: "cascade" }),
-  name: text("name").notNull(),
-  relation: text("relation").notNull().default("本人"),
-  /** 辈分：-2 祖辈 / -1 父辈 / 0 同辈 / 1 子辈 / 2 孙辈 */
-  generation: integer("generation").notNull().default(0),
-  /** 指标模块：pregnancy 孕期 / general 常规 */
-  module: text("module").notNull().default("general"),
-  /** owner 主账号 / member 家庭成员 */
-  role: text("role").notNull().default("member"),
-  /** 性别：male / female / null 未填写 */
-  gender: text("gender"),
-  /** 出生日期（可选，用于计算年龄） */
-  birthDate: date("birth_date", { mode: "string" }),
-  /** 头像版本时间；非空表示 member_avatars 中有头像 */
-  avatarUpdatedAt: timestamp("avatar_updated_at", { withTimezone: true }),
-  pregnancyId: integer("pregnancy_id").references(() => pregnancies.id, {
-    onDelete: "set null",
-  }),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
+export const familyMembers = pgTable(
+  "family_members",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id")
+      .notNull()
+      .unique()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    relation: text("relation").notNull().default("本人"),
+    /** 辈分：-2 祖辈 / -1 父辈 / 0 同辈 / 1 子辈 / 2 孙辈 */
+    generation: integer("generation").notNull().default(0),
+    /** 指标模块：pregnancy 孕期 / general 常规 */
+    module: text("module").notNull().default("general"),
+    /** 常规模块启用的记录项目 key 列表；空数组表示尚未设置 */
+    enabledMetrics: jsonb("enabled_metrics").$type<string[]>().notNull().default([]),
+    /** owner 主账号 / member 家庭成员 */
+    role: text("role").notNull().default("member"),
+    /** 性别：male / female / null 未填写 */
+    gender: text("gender"),
+    /** 出生日期（阳历，可选，用于计算年龄与阳历生日） */
+    birthDate: date("birth_date", { mode: "string" }),
+    /** 农历生日月份 1–12（闰月时仍记录对应月份） */
+    lunarBirthMonth: integer("lunar_birth_month"),
+    /** 农历生日日期 1–30 */
+    lunarBirthDay: integer("lunar_birth_day"),
+    /** 农历生日是否为闰月 */
+    lunarBirthIsLeap: boolean("lunar_birth_is_leap").notNull().default(false),
+    /** 头像版本时间；非空表示 member_avatars 中有头像 */
+    avatarUpdatedAt: timestamp("avatar_updated_at", { withTimezone: true }),
+    pregnancyId: integer("pregnancy_id").references(() => pregnancies.id, {
+      onDelete: "set null",
+    }),
+    /** 父亲成员 id（必须是上一辈分成员） */
+    fatherMemberId: integer("father_member_id").references((): AnyPgColumn => familyMembers.id, {
+      onDelete: "set null",
+    }),
+    /** 母亲成员 id（必须是上一辈分成员） */
+    motherMemberId: integer("mother_member_id").references((): AnyPgColumn => familyMembers.id, {
+      onDelete: "set null",
+    }),
+    /** 配偶成员 id（显式配偶关系，用于非主账号成员的原生家庭外配偶） */
+    spouseMemberId: integer("spouse_member_id").references((): AnyPgColumn => familyMembers.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("family_members_father_idx").on(t.fatherMemberId),
+    index("family_members_mother_idx").on(t.motherMemberId),
+    index("family_members_spouse_idx").on(t.spouseMemberId),
+    uniqueIndex("family_members_single_owner_uq")
+      .on(t.role)
+      .where(sql`"role" = 'owner'`),
+  ]
+);
 
 export const memberAvatars = pgTable("member_avatars", {
   memberId: integer("member_id")
@@ -226,6 +261,24 @@ export const moduleGrants = pgTable(
   (t) => [
     uniqueIndex("module_grants_uq").on(t.targetMemberId, t.granteeUserId, t.module),
     index("module_grants_target_idx").on(t.targetMemberId),
+  ]
+);
+
+export const memberViewGrants = pgTable(
+  "member_view_grants",
+  {
+    id: serial("id").primaryKey(),
+    targetMemberId: integer("target_member_id")
+      .notNull()
+      .references(() => familyMembers.id, { onDelete: "cascade" }),
+    granteeUserId: integer("grantee_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("member_view_grants_uq").on(t.targetMemberId, t.granteeUserId),
+    index("member_view_grants_target_idx").on(t.targetMemberId),
   ]
 );
 
@@ -284,5 +337,6 @@ export type PeriodSummary = typeof periodSummaries.$inferSelect;
 export type FamilyMember = typeof familyMembers.$inferSelect;
 export type MemberAvatar = typeof memberAvatars.$inferSelect;
 export type ModuleGrant = typeof moduleGrants.$inferSelect;
+export type MemberViewGrant = typeof memberViewGrants.$inferSelect;
 export type GeneralRecord = typeof generalRecords.$inferSelect;
 export type Medication = typeof medications.$inferSelect;

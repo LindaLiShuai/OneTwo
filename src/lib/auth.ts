@@ -11,18 +11,27 @@ function secretKey() {
   return new TextEncoder().encode(s);
 }
 
-export async function signSession(userId: number): Promise<string> {
-  return new SignJWT({ uid: userId })
+export interface SessionTokenPayload {
+  userId: number;
+  sessionVersion: number;
+}
+
+export async function signSession(userId: number, sessionVersion: number): Promise<string> {
+  return new SignJWT({ uid: userId, sv: sessionVersion })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
     .setExpirationTime(`${SESSION_DAYS}d`)
     .sign(secretKey());
 }
 
-export async function verifySessionToken(token: string): Promise<number | null> {
+export async function verifySessionToken(token: string): Promise<SessionTokenPayload | null> {
   try {
     const { payload } = await jwtVerify(token, secretKey());
-    return typeof payload.uid === "number" ? payload.uid : null;
+    if (typeof payload.uid !== "number" || typeof payload.sv !== "number") return null;
+    if (!Number.isInteger(payload.uid) || !Number.isInteger(payload.sv) || payload.sv < 0) {
+      return null;
+    }
+    return { userId: payload.uid, sessionVersion: payload.sv };
   } catch {
     return null;
   }

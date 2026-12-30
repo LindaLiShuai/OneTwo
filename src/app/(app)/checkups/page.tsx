@@ -7,7 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { CheckupStatusButtons } from "@/components/checkup-status-buttons";
 import { getAllCheckups, getAllScheduleWithStatus, getMemberPregnancySafe } from "@/lib/agg";
 import { CHECKUP_STATUS_LABELS } from "@/lib/constants";
-import { fmtCn, weekdayCn } from "@/lib/dates";
+import { fmtCn, todayStr, weekdayCn } from "@/lib/dates";
 import { TRIMESTER_NAMES, type Trimester, trimesterOfWeek } from "@/lib/gestation";
 import { canWrite, requireView } from "@/lib/session";
 
@@ -41,6 +41,7 @@ export default function CheckupsPage() {
 async function CheckupsContent() {
   const ctx = await requireView();
   const target = ctx.target;
+  const today = todayStr();
 
   if (target.module !== "pregnancy") {
     return (
@@ -48,11 +49,11 @@ async function CheckupsContent() {
         <h1 className="text-xl font-semibold">产检时间表</h1>
         <Card>
           <CardContent className="p-5 text-sm text-muted-foreground">
-            成员「{target.name}」使用常规指标模块，没有产检计划。可以切换到孕期成员查看，或回到
+            成员「{target.name}」使用常规记录，没有产检计划。可以回到
             <Link href="/" className="mx-1 text-primary underline-offset-2 hover:underline">
-              首页
+              家族树
             </Link>
-            。
+            切换到孕期成员查看。
           </CardContent>
         </Card>
       </div>
@@ -66,7 +67,14 @@ async function CheckupsContent() {
         <h1 className="text-xl font-semibold">产检时间表</h1>
         <Card>
           <CardContent className="p-5 text-sm text-muted-foreground">
-            成员「{target.name}」尚未建立孕期档案，暂无产检计划。
+            成员「{target.name}」使用孕期手记，但尚未建立孕期档案，暂无产检计划。请前往
+            <Link
+              href={`/member/${target.id}`}
+              className="mx-1 text-primary underline-offset-2 hover:underline"
+            >
+              成员主页
+            </Link>
+            的「记录与权限」填写末次月经日期创建档案。
           </CardContent>
         </Card>
       </div>
@@ -143,7 +151,10 @@ async function CheckupsContent() {
           {checkups.length === 0 ? (
             <p className="text-sm text-muted-foreground">
               还没有产检记录。到任意一天（如
-              <Link href="/" className="mx-1 text-primary underline-offset-2 hover:underline">
+              <Link
+                href={`/day/${today}`}
+                className="mx-1 text-primary underline-offset-2 hover:underline"
+              >
                 今天
               </Link>
               ）的页面，在「产检记录」中填写检查结果与医生叮嘱。

@@ -1,4 +1,10 @@
+import type { FamilyModule } from "./permissions";
+import type { RelativeType } from "./relatives";
+
 export type ActionResult = { ok: true; message?: string } | { ok: false; error: string };
+export type CreateRelativeResult =
+  | { ok: true; message?: string; memberId: number }
+  | { ok: false; error: string };
 
 export interface DayMetricsInput {
   weightKg: number | null;
@@ -57,20 +63,33 @@ export interface MedicationInput {
   note?: string;
 }
 
-export interface CreateMemberInput {
+export interface CreateRelativeInput {
+  anchorMemberId: number;
+  relativeType: RelativeType;
   name: string;
-  relation: string;
-  generation: number;
-  module: "pregnancy" | "general";
   idcard: string;
   phone?: string;
   email?: string;
   password: string;
-  lmpDate?: string;
-  nickname?: string;
   gender?: string;
   birthDate?: string;
+  lunarBirthMonth?: number | null;
+  lunarBirthDay?: number | null;
+  lunarBirthIsLeap?: boolean;
   avatar?: string | null;
+  /** 仅儿子/女儿：另一位家长（可选，不填则按已有配偶自动关联） */
+  otherParentId?: number | null;
+}
+
+export interface UpdateRecordSettingsInput {
+  module: FamilyModule;
+  enabledMetrics: string[];
+  lmpDate?: string;
+  nickname?: string;
+  /** 可查看该成员全部已启用记录的成员 userId 列表 */
+  viewers?: number[];
+  /** 权限项 key → 被授权代记的成员 userId 列表（可写自动包含可见） */
+  grants: Record<string, number[]>;
 }
 
 export interface UpdateMemberInput {
@@ -79,13 +98,21 @@ export interface UpdateMemberInput {
   generation: number;
   gender?: string;
   birthDate?: string;
+  lunarBirthMonth?: number | null;
+  lunarBirthDay?: number | null;
+  lunarBirthIsLeap?: boolean;
   avatar?: string | null;
+  fatherMemberId?: number | null;
+  motherMemberId?: number | null;
 }
 
 export interface SelfProfileInput {
   name: string;
   gender?: string;
   birthDate?: string;
+  lunarBirthMonth?: number | null;
+  lunarBirthDay?: number | null;
+  lunarBirthIsLeap?: boolean;
   avatar?: string | null;
 }
 

@@ -1,0 +1,2 @@
+ALTER TABLE "users" ADD COLUMN "session_version" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
+CREATE UNIQUE INDEX "family_members_single_owner_uq" ON "family_members" USING btree ("role") WHERE "role" = 'owner';

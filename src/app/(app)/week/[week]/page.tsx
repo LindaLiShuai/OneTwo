@@ -96,9 +96,9 @@ async function WeekContent({ params }: { params: Promise<{ week: string }> }) {
   }
 
   const ctx = await requireView();
-  if (ctx.target.module !== "pregnancy") redirect("/");
+  if (ctx.target.module !== "pregnancy") redirect(`/member/${ctx.target.id}`);
   const pregnancy = await getMemberPregnancySafe(ctx.target);
-  if (!pregnancy) redirect("/");
+  if (!pregnancy) redirect(`/member/${ctx.target.id}`);
   const [d, canStatus, canSummaries] = await Promise.all([
     getWeekData(pregnancy, week),
     canWrite(ctx, ctx.target, "checkups_status"),

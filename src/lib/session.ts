@@ -4,6 +4,7 @@ import { and, asc, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   familyMembers,
+  memberViewGrants,
   moduleGrants,
   pregnancies,
   users,
@@ -20,11 +21,17 @@ export async function getSessionUser(): Promise<User | null> {
   const store = await cookies();
   const token = store.get(SESSION_COOKIE)?.value;
   if (!token) return null;
-  const uid = await verifySessionToken(token);
-  if (!uid) return null;
+  const session = await verifySessionToken(token);
+  if (!session) return null;
   const db = getDb();
-  const rows = await db.select().from(users).where(eq(users.id, uid)).limit(1);
-  return rows[0] ?? null;
+  const rows = await db
+    .select()
+    .from(users)
+    .where(eq(users.id, session.userId))
+    .limit(1);
+  const user = rows[0];
+  if (!user || user.sessionVersion !== session.sessionVersion) return null;
+  return user;
 }
 
 export async function requireUser(): Promise<User> {
@@ -77,7 +84,7 @@ export async function requireViewer(): Promise<Viewer> {
   return { user, member, isOwner: member.role === "owner" };
 }
 
-/** 解析当前查看的成员（pt_view cookie）；非法或失效时回退为登录者本人 */
+/** 解析当前查看的成员（pt_view cookie）；非法、失效或无权查看时回退为登录者本人 */
 export async function requireView(): Promise<ViewContext> {
   const viewer = await requireViewer();
   const store = await cookies();
@@ -86,9 +93,28 @@ export async function requireView(): Promise<ViewContext> {
   let target = viewer.member;
   if (Number.isInteger(id) && id > 0 && id !== viewer.member.id) {
     const found = await getMemberById(id);
-    if (found) target = found;
+    if (found && (await canView(viewer, found))) target = found;
   }
   return { ...viewer, target, isSelf: target.id === viewer.member.id };
+}
+
+/** 当前登录人可查看的成员 id（本人 + 被授予可见或代记的成员） */
+export async function getViewableMemberIds(viewer: Viewer): Promise<Set<number>> {
+  const db = getDb();
+  const [viewRows, writeRows] = await Promise.all([
+    db
+      .select({ targetMemberId: memberViewGrants.targetMemberId })
+      .from(memberViewGrants)
+      .where(eq(memberViewGrants.granteeUserId, viewer.user.id)),
+    db
+      .select({ targetMemberId: moduleGrants.targetMemberId })
+      .from(moduleGrants)
+      .where(eq(moduleGrants.granteeUserId, viewer.user.id)),
+  ]);
+  const ids = new Set<number>([viewer.member.id]);
+  for (const row of viewRows) ids.add(row.targetMemberId);
+  for (const row of writeRows) ids.add(row.targetMemberId);
+  return ids;
 }
 
 export async function getActivePregnancy(userId: number): Promise<Pregnancy | null> {
@@ -115,13 +141,44 @@ export async function getMemberPregnancy(member: FamilyMember): Promise<Pregnanc
   return getActivePregnancy(member.userId);
 }
 
-/** 主账号全权；本人可写自己的数据；其他成员需被授予对应模块的权限 */
+/**
+ * 读取权限：成员记录默认仅本人可见；被授予可见或任一项目代记（可写含可见）的家庭成员可查看全部已启用记录。
+ * 主账号不默认例外，需同样被授权。
+ */
+export async function canView(viewer: Viewer, target: FamilyMember): Promise<boolean> {
+  if (viewer.member.id === target.id) return true;
+  const db = getDb();
+  const [viewRows, writeRows] = await Promise.all([
+    db
+      .select({ id: memberViewGrants.id })
+      .from(memberViewGrants)
+      .where(
+        and(
+          eq(memberViewGrants.targetMemberId, target.id),
+          eq(memberViewGrants.granteeUserId, viewer.user.id)
+        )
+      )
+      .limit(1),
+    db
+      .select({ id: moduleGrants.id })
+      .from(moduleGrants)
+      .where(
+        and(
+          eq(moduleGrants.targetMemberId, target.id),
+          eq(moduleGrants.granteeUserId, viewer.user.id)
+        )
+      )
+      .limit(1),
+  ]);
+  return viewRows.length > 0 || writeRows.length > 0;
+}
+
+/** 写权限：本人可写自己的数据；其他成员（含主账号）需被授予对应模块的权限 */
 export async function canWrite(
   viewer: Viewer,
   target: FamilyMember,
   perm: PermissionKey
 ): Promise<boolean> {
-  if (viewer.isOwner) return true;
   if (viewer.member.id === target.id) return true;
   const rows = await getDb()
     .select({ id: moduleGrants.id })

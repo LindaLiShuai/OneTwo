@@ -6,6 +6,7 @@ import { getDb } from "@/db";
 import { generalRecords, medications } from "@/db/schema";
 import { requireGeneralWrite } from "@/lib/session";
 import { isValidDateStr } from "@/lib/dates";
+import { getEnabledMetrics, type GeneralMetricKey } from "@/lib/metrics";
 import type { ActionResult, GeneralMetricsInput, MedicationInput } from "@/lib/action-types";
 
 function chk(
@@ -25,11 +26,16 @@ function chk(
 function revalidateGeneralPaths(date: string) {
   revalidatePath(`/day/${date}`);
   revalidatePath("/trends");
-  revalidatePath("/");
-  revalidatePath("/family");
+  revalidatePath("/", "layout");
 }
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+function enabledMetricSet(member: { enabledMetrics?: readonly string[] | null }) {
+  const metrics = getEnabledMetrics(member);
+  const set = new Set<GeneralMetricKey>(metrics);
+  return { metrics, set };
+}
 
 export async function saveGeneralMetrics(
   date: string,
@@ -38,20 +44,32 @@ export async function saveGeneralMetrics(
   const guard = await requireGeneralWrite("general_metrics");
   if (!guard.ok) return { ok: false, error: guard.error };
   if (!isValidDateStr(date)) return { ok: false, error: "日期无效" };
+  const { metrics, set } = enabledMetricSet(guard.member);
+  // 未配置记录项目或只启用了用药时，不接受常规指标写入
+  if (!metrics.some((k) => k !== "medications")) {
+    return { ok: false, error: "当前成员尚未启用常规指标记录项目" };
+  }
   try {
-    const data = {
-      weightKg: chk(input.weightKg, "体重", 20, 250),
-      bpSystolic: chk(input.bpSystolic, "收缩压", 50, 260, true),
-      bpDiastolic: chk(input.bpDiastolic, "舒张压", 30, 180, true),
-      glucoseFasting: chk(input.glucoseFasting, "空腹血糖", 0.5, 40),
-      glucosePostprandial: chk(input.glucosePostprandial, "餐后血糖", 0.5, 40),
-      heartRate: chk(input.heartRate, "心率", 30, 220, true),
-      temperatureC: chk(input.temperatureC, "体温", 34, 43),
-      spo2: chk(input.spo2, "血氧饱和度", 50, 100, true),
-      sleepHours: chk(input.sleepHours, "睡眠时长", 0, 24),
-      sleepQuality: chk(input.sleepQuality, "睡眠质量", 1, 3, true),
-    };
+    // 仅校验并写入已启用项目，未启用项目的历史数据保持不变
+    const data: Partial<GeneralMetricsInput> = {};
+    if (set.has("weight")) data.weightKg = chk(input.weightKg, "体重", 20, 250);
+    if (set.has("bp")) {
+      data.bpSystolic = chk(input.bpSystolic, "收缩压", 50, 260, true);
+      data.bpDiastolic = chk(input.bpDiastolic, "舒张压", 30, 180, true);
+    }
+    if (set.has("glucose")) {
+      data.glucoseFasting = chk(input.glucoseFasting, "空腹血糖", 0.5, 40);
+      data.glucosePostprandial = chk(input.glucosePostprandial, "餐后血糖", 0.5, 40);
+    }
+    if (set.has("heartRate")) data.heartRate = chk(input.heartRate, "心率", 30, 220, true);
+    if (set.has("temperature")) data.temperatureC = chk(input.temperatureC, "体温", 34, 43);
+    if (set.has("spo2")) data.spo2 = chk(input.spo2, "血氧饱和度", 50, 100, true);
+    if (set.has("sleep")) {
+      data.sleepHours = chk(input.sleepHours, "睡眠时长", 0, 24);
+      data.sleepQuality = chk(input.sleepQuality, "睡眠质量", 1, 3, true);
+    }
     if (
+      set.has("bp") &&
       data.bpSystolic != null &&
       data.bpDiastolic != null &&
       data.bpSystolic <= data.bpDiastolic
@@ -87,6 +105,9 @@ export async function addMedication(
 ): Promise<ActionResult> {
   const guard = await requireGeneralWrite("medications");
   if (!guard.ok) return { ok: false, error: guard.error };
+  if (!enabledMetricSet(guard.member).set.has("medications")) {
+    return { ok: false, error: "当前成员尚未启用用药记录项目" };
+  }
   if (!isValidDateStr(date)) return { ok: false, error: "日期无效" };
   const name = (input.name ?? "").trim();
   if (!name) return { ok: false, error: "请填写药品名称" };
@@ -115,6 +136,9 @@ export async function addMedication(
 export async function deleteMedication(id: number): Promise<ActionResult> {
   const guard = await requireGeneralWrite("medications");
   if (!guard.ok) return { ok: false, error: guard.error };
+  if (!enabledMetricSet(guard.member).set.has("medications")) {
+    return { ok: false, error: "当前成员尚未启用用药记录项目" };
+  }
   const db = getDb();
   const [row] = await db
     .select({ id: medications.id, date: medications.date })

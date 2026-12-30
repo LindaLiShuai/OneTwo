@@ -10,6 +10,12 @@ import {
   updateProfile,
 } from "@/actions/profile";
 import { AvatarPicker } from "@/components/avatar-picker";
+import {
+  BirthdayFieldset,
+  birthdayPayload,
+  isLunarBirthdayIncomplete,
+  useBirthdayFields,
+} from "@/components/birthday-fields";
 import { Button } from "@/components/ui/button";
 import { Input, Label, Select } from "@/components/ui/field";
 import { calcEdd } from "@/lib/gestation";
@@ -151,6 +157,9 @@ export interface SelfProfileInitial {
   name: string;
   gender: string;
   birthDate: string;
+  lunarBirthMonth: string;
+  lunarBirthDay: string;
+  lunarBirthIsLeap: boolean;
 }
 
 /** 本人资料：头像、姓名、性别、出生日期（展示在族谱树卡片上） */
@@ -167,7 +176,15 @@ export function SelfProfileForm({
 }) {
   const [name, setName] = useState(initial.name);
   const [gender, setGender] = useState(initial.gender);
-  const [birthDate, setBirthDate] = useState(initial.birthDate);
+  const birthday = useBirthdayFields(
+    {
+      birthDate: initial.birthDate,
+      lunarMonth: initial.lunarBirthMonth,
+      lunarDay: initial.lunarBirthDay,
+      lunarLeap: initial.lunarBirthIsLeap,
+    },
+    today
+  );
   const [avatar, setAvatar] = useState<string | null | undefined>(undefined);
   const [pending, startTransition] = useTransition();
   const initialUrl =
@@ -178,12 +195,21 @@ export function SelfProfileForm({
       toast.error("请填写姓名或称呼");
       return;
     }
-    if (birthDate && birthDate > today) {
+    if (birthday.fields.birthDate && birthday.fields.birthDate > today) {
       toast.error("出生日期不能晚于今天");
       return;
     }
+    if (isLunarBirthdayIncomplete(birthday.fields)) {
+      toast.error("请完整选择农历生日的月份和日期，或同时清空");
+      return;
+    }
     startTransition(async () => {
-      const res = await updateOwnProfile({ name, gender, birthDate, avatar });
+      const res = await updateOwnProfile({
+        name,
+        gender,
+        ...birthdayPayload(birthday.fields),
+        avatar,
+      });
       if (res.ok) {
         toast.success(res.message ?? "已保存");
         setAvatar(undefined);
@@ -204,7 +230,7 @@ export function SelfProfileForm({
         onChange={setAvatar}
         disabled={pending}
       />
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-1.5">
           <Label htmlFor="sp-name">姓名 / 称呼</Label>
           <Input
@@ -227,17 +253,17 @@ export function SelfProfileForm({
             <option value="female">女</option>
           </Select>
         </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="sp-birth">出生日期</Label>
-          <Input
-            id="sp-birth"
-            type="date"
-            max={today}
-            value={birthDate}
-            onChange={(e) => setBirthDate(e.target.value)}
-          />
-        </div>
       </div>
+      <BirthdayFieldset
+        idPrefix="sp"
+        today={today}
+        fields={birthday.fields}
+        onBirthDateChange={birthday.setBirthDate}
+        onLunarMonthChange={birthday.setLunarMonth}
+        onLunarDayChange={birthday.setLunarDay}
+        onLunarLeapChange={birthday.setLunarLeap}
+        disabled={pending}
+      />
       <Button onClick={handleSave} disabled={pending}>
         {pending ? "保存中…" : "保存个人资料"}
       </Button>
@@ -388,7 +414,7 @@ export function LoginMethodsForm({
         </p>
       </div>
       <p className="text-xs text-muted-foreground">
-        身份证号必填且唯一；手机号、邮箱可选，绑定后三者任一 + 密码均可登录。下方留空表示保持当前绑定不变。
+        身份证号必填且唯一；手机号、邮箱可选，绑定后三者任一 + 密码均可登录。下方留空表示保持当前绑定不变。重新填写身份证号保存后，阳历与农历生日会按新号码中的出生日期自动回填，可在上方「个人资料」中再修改。
       </p>
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-1.5">

@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input, Label, Textarea } from "@/components/ui/field";
 import { BP_WARN_DIASTOLIC, BP_WARN_SYSTOLIC, SLEEP_QUALITY_LABELS } from "@/lib/constants";
+import type { GeneralMetricKey } from "@/lib/metrics";
 import { parseNumInput } from "@/lib/utils";
 import type { GeneralMetricsInput } from "@/lib/action-types";
 
@@ -62,13 +63,16 @@ export function GeneralMetricsForm({
   date,
   initial,
   readOnly = false,
+  enabledMetrics,
 }: {
   date: string;
   initial: GeneralMetricsStrings;
   readOnly?: boolean;
+  enabledMetrics: readonly GeneralMetricKey[];
 }) {
   const [f, setF] = useState<GeneralMetricsStrings>(initial);
   const [pending, startTransition] = useTransition();
+  const has = (key: GeneralMetricKey) => enabledMetrics.includes(key);
 
   const set = (key: keyof GeneralMetricsStrings) => (v: string) =>
     setF((prev) => ({ ...prev, [key]: v }));
@@ -76,29 +80,47 @@ export function GeneralMetricsForm({
   const sys = Number(f.bpSystolic);
   const dia = Number(f.bpDiastolic);
   const bpWarn =
-    (f.bpSystolic !== "" && Number.isFinite(sys) && sys >= BP_WARN_SYSTOLIC) ||
-    (f.bpDiastolic !== "" && Number.isFinite(dia) && dia >= BP_WARN_DIASTOLIC);
+    has("bp") &&
+    ((f.bpSystolic !== "" && Number.isFinite(sys) && sys >= BP_WARN_SYSTOLIC) ||
+      (f.bpDiastolic !== "" && Number.isFinite(dia) && dia >= BP_WARN_DIASTOLIC));
 
   function handleSave() {
     let input: GeneralMetricsInput;
     try {
       input = {
-        weightKg: parseNumInput(f.weightKg, "体重", { min: 20, max: 250 }),
-        bpSystolic: parseNumInput(f.bpSystolic, "收缩压", { min: 50, max: 260, int: true }),
-        bpDiastolic: parseNumInput(f.bpDiastolic, "舒张压", { min: 30, max: 180, int: true }),
-        glucoseFasting: parseNumInput(f.glucoseFasting, "空腹血糖", { min: 0.5, max: 40 }),
-        glucosePostprandial: parseNumInput(f.glucosePostprandial, "餐后血糖", {
-          min: 0.5,
-          max: 40,
-        }),
-        heartRate: parseNumInput(f.heartRate, "心率", { min: 30, max: 220, int: true }),
-        temperatureC: parseNumInput(f.temperatureC, "体温", { min: 34, max: 43 }),
-        spo2: parseNumInput(f.spo2, "血氧饱和度", { min: 50, max: 100, int: true }),
-        sleepHours: parseNumInput(f.sleepHours, "睡眠时长", { min: 0, max: 24 }),
-        sleepQuality: f.sleepQuality === "" ? null : Number(f.sleepQuality),
+        weightKg: has("weight")
+          ? parseNumInput(f.weightKg, "体重", { min: 20, max: 250 })
+          : null,
+        bpSystolic: has("bp")
+          ? parseNumInput(f.bpSystolic, "收缩压", { min: 50, max: 260, int: true })
+          : null,
+        bpDiastolic: has("bp")
+          ? parseNumInput(f.bpDiastolic, "舒张压", { min: 30, max: 180, int: true })
+          : null,
+        glucoseFasting: has("glucose")
+          ? parseNumInput(f.glucoseFasting, "空腹血糖", { min: 0.5, max: 40 })
+          : null,
+        glucosePostprandial: has("glucose")
+          ? parseNumInput(f.glucosePostprandial, "餐后血糖", { min: 0.5, max: 40 })
+          : null,
+        heartRate: has("heartRate")
+          ? parseNumInput(f.heartRate, "心率", { min: 30, max: 220, int: true })
+          : null,
+        temperatureC: has("temperature")
+          ? parseNumInput(f.temperatureC, "体温", { min: 34, max: 43 })
+          : null,
+        spo2: has("spo2")
+          ? parseNumInput(f.spo2, "血氧饱和度", { min: 50, max: 100, int: true })
+          : null,
+        sleepHours: has("sleep")
+          ? parseNumInput(f.sleepHours, "睡眠时长", { min: 0, max: 24 })
+          : null,
+        sleepQuality:
+          has("sleep") && f.sleepQuality !== "" ? Number(f.sleepQuality) : null,
         notes: f.notes,
       };
       if (
+        has("bp") &&
         input.bpSystolic != null &&
         input.bpDiastolic != null &&
         input.bpSystolic <= input.bpDiastolic
@@ -120,72 +142,98 @@ export function GeneralMetricsForm({
     <Card>
       <CardHeader>
         <CardTitle>身体指标</CardTitle>
-        <CardDescription>只填当天测过的项即可，未测的留空</CardDescription>
+        <CardDescription>
+          只填当天测过的项即可，未测的留空；仅显示已启用的记录项目，未启用项的历史数据会保留
+        </CardDescription>
       </CardHeader>
       <CardContent>
         <fieldset disabled={readOnly} className="min-w-0 space-y-4">
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-            <NumField label="体重" unit="kg" value={f.weightKg} onChange={set("weightKg")} placeholder="如 62.5" />
-            <NumField
-              label="收缩压"
-              unit="mmHg"
-              value={f.bpSystolic}
-              onChange={set("bpSystolic")}
-              placeholder="如 120"
-              inputMode="numeric"
-            />
-            <NumField
-              label="舒张压"
-              unit="mmHg"
-              value={f.bpDiastolic}
-              onChange={set("bpDiastolic")}
-              placeholder="如 80"
-              inputMode="numeric"
-            />
-            <NumField
-              label="空腹血糖"
-              unit="mmol/L"
-              value={f.glucoseFasting}
-              onChange={set("glucoseFasting")}
-              placeholder="如 5.2"
-            />
-            <NumField
-              label="餐后血糖"
-              unit="mmol/L"
-              value={f.glucosePostprandial}
-              onChange={set("glucosePostprandial")}
-              placeholder="如 7.1"
-            />
-            <NumField
-              label="心率"
-              unit="次/分"
-              value={f.heartRate}
-              onChange={set("heartRate")}
-              placeholder="如 72"
-              inputMode="numeric"
-            />
-            <NumField
-              label="体温"
-              unit="℃"
-              value={f.temperatureC}
-              onChange={set("temperatureC")}
-              placeholder="如 36.6"
-            />
-            <NumField
-              label="血氧饱和度"
-              unit="%"
-              value={f.spo2}
-              onChange={set("spo2")}
-              placeholder="如 98"
-              inputMode="numeric"
-            />
-            <NumField
-              label="睡眠时长"
-              unit="小时"
-              value={f.sleepHours}
-              onChange={set("sleepHours")}
-              placeholder="如 7.5"
-            />
+            {has("weight") && (
+              <NumField
+                label="体重"
+                unit="kg"
+                value={f.weightKg}
+                onChange={set("weightKg")}
+                placeholder="如 62.5"
+              />
+            )}
+            {has("bp") && (
+              <>
+                <NumField
+                  label="收缩压"
+                  unit="mmHg"
+                  value={f.bpSystolic}
+                  onChange={set("bpSystolic")}
+                  placeholder="如 120"
+                  inputMode="numeric"
+                />
+                <NumField
+                  label="舒张压"
+                  unit="mmHg"
+                  value={f.bpDiastolic}
+                  onChange={set("bpDiastolic")}
+                  placeholder="如 80"
+                  inputMode="numeric"
+                />
+              </>
+            )}
+            {has("glucose") && (
+              <>
+                <NumField
+                  label="空腹血糖"
+                  unit="mmol/L"
+                  value={f.glucoseFasting}
+                  onChange={set("glucoseFasting")}
+                  placeholder="如 5.2"
+                />
+                <NumField
+                  label="餐后血糖"
+                  unit="mmol/L"
+                  value={f.glucosePostprandial}
+                  onChange={set("glucosePostprandial")}
+                  placeholder="如 7.1"
+                />
+              </>
+            )}
+            {has("heartRate") && (
+              <NumField
+                label="心率"
+                unit="次/分"
+                value={f.heartRate}
+                onChange={set("heartRate")}
+                placeholder="如 72"
+                inputMode="numeric"
+              />
+            )}
+            {has("temperature") && (
+              <NumField
+                label="体温"
+                unit="℃"
+                value={f.temperatureC}
+                onChange={set("temperatureC")}
+                placeholder="如 36.6"
+              />
+            )}
+            {has("spo2") && (
+              <NumField
+                label="血氧饱和度"
+                unit="%"
+                value={f.spo2}
+                onChange={set("spo2")}
+                placeholder="如 98"
+                inputMode="numeric"
+              />
+            )}
+            {has("sleep") && (
+              <NumField
+                label="睡眠时长"
+                unit="小时"
+                value={f.sleepHours}
+                onChange={set("sleepHours")}
+                placeholder="如 7.5"
+              />
+            )}
           </div>
 
           {bpWarn && (
@@ -194,20 +242,22 @@ export function GeneralMetricsForm({
             </p>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-sm">睡眠质量</span>
-            <div className="flex gap-1.5">
-              {Object.entries(SLEEP_QUALITY_LABELS).map(([v, label]) => (
-                <Chip
-                  key={v}
-                  active={f.sleepQuality === v}
-                  onClick={() => set("sleepQuality")(f.sleepQuality === v ? "" : v)}
-                >
-                  {label}
-                </Chip>
-              ))}
+          {has("sleep") && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-sm">睡眠质量</span>
+              <div className="flex gap-1.5">
+                {Object.entries(SLEEP_QUALITY_LABELS).map(([v, label]) => (
+                  <Chip
+                    key={v}
+                    active={f.sleepQuality === v}
+                    onClick={() => set("sleepQuality")(f.sleepQuality === v ? "" : v)}
+                  >
+                    {label}
+                  </Chip>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
 
           <div className="space-y-1.5">
             <Label htmlFor="general-notes">备注</Label>

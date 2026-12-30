@@ -58,3 +58,55 @@ export const RELATIONS = [
 ] as const;
 
 export const NO_PERM_ERROR = "没有该模块的编辑权限";
+
+/** 合并可见名单与各项目代记人（可写自动包含可见） */
+export function unionViewerIds(
+  viewers: readonly number[] | null | undefined,
+  grants: Record<string, readonly number[]> | null | undefined
+): number[] {
+  const set = new Set<number>();
+  for (const id of viewers ?? []) {
+    if (Number.isInteger(id)) set.add(id);
+  }
+  for (const ids of Object.values(grants ?? {})) {
+    for (const id of ids ?? []) {
+      if (Number.isInteger(id)) set.add(id);
+    }
+  }
+  return Array.from(set);
+}
+
+/**
+ * 规范化可见与代记授权：
+ * - 忽略无效成员、无效权限项与重复项
+ * - 可写自动包含可见：所有代记人都会并入可见名单
+ */
+export function normalizeAccessSettings(
+  input: {
+    viewers?: readonly number[] | null;
+    grants?: Record<string, readonly number[]> | null;
+  },
+  validUserIds: ReadonlySet<number>,
+  allowedPerms: readonly string[]
+): { viewers: number[]; grants: Record<string, number[]> } {
+  const viewerSet = new Set<number>();
+  for (const raw of input.viewers ?? []) {
+    const id = Number(raw);
+    if (Number.isInteger(id) && validUserIds.has(id)) viewerSet.add(id);
+  }
+  const allowed = new Set(allowedPerms);
+  const grants: Record<string, number[]> = {};
+  for (const [perm, rawIds] of Object.entries(input.grants ?? {})) {
+    if (!allowed.has(perm)) continue;
+    const ids = new Set<number>();
+    for (const raw of rawIds ?? []) {
+      const id = Number(raw);
+      if (Number.isInteger(id) && validUserIds.has(id)) {
+        ids.add(id);
+        viewerSet.add(id);
+      }
+    }
+    if (ids.size > 0) grants[perm] = Array.from(ids);
+  }
+  return { viewers: Array.from(viewerSet), grants };
+}

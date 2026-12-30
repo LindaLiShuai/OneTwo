@@ -1,12 +1,14 @@
 "use server";
 
+import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import { getDb } from "@/db";
 import { familyMembers, pregnancies, users } from "@/db/schema";
 import { findCredentialConflict } from "@/lib/account";
 import { AVATAR_INVALID_ERROR, applyMemberAvatar, parseAvatarDataUrl } from "@/lib/avatar";
+import { SESSION_COOKIE, sessionCookieOptions, signSession } from "@/lib/auth";
 import { getMemberPregnancy, requireUser, requireViewer } from "@/lib/session";
 import { isValidDateStr, todayStr } from "@/lib/dates";
 import {
@@ -17,7 +19,8 @@ import {
   normalizeIdCard,
   normalizePhone,
 } from "@/lib/identifier";
-import { parseBirthDateInput, parseGenderInput } from "@/lib/profile";
+import { parseGenderInput } from "@/lib/profile";
+import { birthdayFromIdCard, resolveBirthday } from "@/lib/birthday";
 import type {
   ActionResult,
   ProfileInput,
@@ -70,7 +73,15 @@ export async function updateOwnProfile(input: SelfProfileInput): Promise<ActionR
   if (name.length > 20) return { ok: false, error: "姓名过长（最多 20 字）" };
   const genderResult = parseGenderInput(input.gender);
   if (!genderResult.ok) return { ok: false, error: genderResult.error };
-  const birthResult = parseBirthDateInput(input.birthDate, todayStr());
+  const birthResult = resolveBirthday(
+    {
+      birthDate: input.birthDate,
+      lunarBirthMonth: input.lunarBirthMonth,
+      lunarBirthDay: input.lunarBirthDay,
+      lunarBirthIsLeap: input.lunarBirthIsLeap,
+    },
+    todayStr()
+  );
   if (!birthResult.ok) return { ok: false, error: birthResult.error };
   if (typeof input.avatar === "string" && !parseAvatarDataUrl(input.avatar)) {
     return { ok: false, error: AVATAR_INVALID_ERROR };
@@ -78,7 +89,7 @@ export async function updateOwnProfile(input: SelfProfileInput): Promise<ActionR
   const db = getDb();
   await db
     .update(familyMembers)
-    .set({ name, gender: genderResult.value, birthDate: birthResult.value })
+    .set({ name, gender: genderResult.value, ...birthResult.value })
     .where(eq(familyMembers.id, viewer.member.id));
   await db.update(users).set({ displayName: name }).where(eq(users.id, viewer.user.id));
   await applyMemberAvatar(viewer.member.id, input.avatar);
@@ -92,8 +103,17 @@ export async function changePassword(current: string, next: string): Promise<Act
   if (!ok) return { ok: false, error: "当前密码不正确" };
   if ((next ?? "").length < 8) return { ok: false, error: "新密码至少 8 位" };
   const hash = await bcrypt.hash(next, 10);
-  await getDb().update(users).set({ passwordHash: hash }).where(eq(users.id, user.id));
-  return { ok: true, message: "密码已修改" };
+  const [updated] = await getDb()
+    .update(users)
+    .set({ passwordHash: hash, sessionVersion: sql`${users.sessionVersion} + 1` })
+    .where(eq(users.id, user.id))
+    .returning({ sessionVersion: users.sessionVersion });
+  if (updated) {
+    const token = await signSession(user.id, updated.sessionVersion);
+    const store = await cookies();
+    store.set(SESSION_COOKIE, token, sessionCookieOptions());
+  }
+  return { ok: true, message: "密码已修改，其他设备需重新登录" };
 }
 
 /** 修改自己的登录方式：身份证号必填，手机号/邮箱可选，填写则各自唯一；需验证当前密码 */
@@ -113,6 +133,12 @@ export async function updateLoginMethods(input: UpdateLoginMethodsInput): Promis
     emailMasked?: string | null;
   } = {};
   const hashes: { idcardHash?: string; phoneHash?: string; emailHash?: string } = {};
+  let idcardBirthday: {
+    birthDate: string;
+    lunarBirthMonth: number | null;
+    lunarBirthDay: number | null;
+    lunarBirthIsLeap: boolean;
+  } | null = null;
 
   const idcardRaw = (input.idcard ?? "").trim();
   if (idcardRaw) {
@@ -122,6 +148,15 @@ export async function updateLoginMethods(input: UpdateLoginMethodsInput): Promis
     patch.idcardHash = hash;
     patch.idcardMasked = maskIdentifier(idcard);
     hashes.idcardHash = hash;
+    const derived = birthdayFromIdCard(idcard, todayStr());
+    if (derived) {
+      idcardBirthday = {
+        birthDate: derived.birthDate,
+        lunarBirthMonth: derived.lunar?.month ?? null,
+        lunarBirthDay: derived.lunar?.day ?? null,
+        lunarBirthIsLeap: derived.lunar?.isLeap ?? false,
+      };
+    }
   }
 
   const phoneRaw = (input.phone ?? "").trim();
@@ -157,7 +192,14 @@ export async function updateLoginMethods(input: UpdateLoginMethodsInput): Promis
   const conflict = await findCredentialConflict(hashes, user.id);
   if (conflict) return { ok: false, error: conflict };
 
-  await getDb().update(users).set(patch).where(eq(users.id, user.id));
+  const db = getDb();
+  await db.update(users).set(patch).where(eq(users.id, user.id));
+  if (idcardBirthday) {
+    await db
+      .update(familyMembers)
+      .set(idcardBirthday)
+      .where(eq(familyMembers.userId, user.id));
+  }
   revalidatePath("/", "layout");
-  return { ok: true, message: "登录方式已更新" };
+  return { ok: true, message: idcardBirthday ? "登录方式已更新，生日已按身份证号回填" : "登录方式已更新" };
 }
